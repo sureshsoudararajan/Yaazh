@@ -6,7 +6,7 @@ Yaazh is licensed under **GNU GPL-3.0-or-later**.
 The native FFmpeg libraries bundled in `:core:audio` (`libavformat`, `libavcodec`, `libswresample`, `libavutil`) are configured strictly under **LGPL-2.1-or-later** without `--enable-gpl` and without `--enable-nonfree`. LGPL-2.1-or-later is fully compatible with GPL-3.0-or-later.
 
 - No proprietary or non-free encoders/decoders (such as `libfdk-aac`) are enabled.
-- Video codecs, network protocols (`http`, `https`, `rtsp`, `tcp`, `udp`), muxers, and encoders are disabled to minimize binary size, attack surface, and ensure strict offline operation.
+- Video codecs, network protocols (`http`, `https`, `rtsp`, `tcp`, `udp`), muxers, and encoders are disabled in FFmpeg (`--disable-network`) to minimize binary size and attack surface, keeping native audio decoding strictly offline. Optional LRCLIB lyrics lookup in `:data` uses HTTPS independently of FFmpeg.
 
 ## Enabled Demuxers & Decoders
 

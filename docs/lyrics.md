@@ -70,7 +70,7 @@ When a track starts playing (after a 200 ms debounce), `LyricsRepositoryImpl.res
 
 ## 5. Adding a New `LyricsProvider`
 
-1. Implement the pluggable interface in `:domain` ([Repositories.kt](file:///home/ubuntu/Yaazh/domain/src/main/kotlin/com/sureshsoudararajan/yaazh/domain/repository/Repositories.kt)).
+1. Implement the pluggable interface in `:domain` ([Repositories.kt](../domain/src/main/kotlin/com/sureshsoudararajan/yaazh/domain/repository/Repositories.kt)).
 2. Score returned candidates through `LyricsMatchScorer.score(query, candidate)` and enforce the `0.80` confidence threshold and `3 s` duration check inside `fetchByTags`.
 3. Inject `LyricsHttpClient` (10 s timeouts, exponential backoff on 5xx, no retries on 404) so your provider stays unit-testable without hitting the network.
 4. Bind your provider or composite chain in `DataModule.bindLyricsProvider`.

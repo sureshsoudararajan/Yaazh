@@ -72,3 +72,7 @@ core/audio/src/main/jniLibs/
 # OS-specific files
 .DS_Store
 Thumbs.db
+
+# Base64 encoded keystores / temporary release bundles
+*-base64.txt
+yaazh-release*

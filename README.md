@@ -1,59 +1,238 @@
+<div align="center">
+
 # Yaazh
 
-**Yaazh** is an open-source, privacy-first, offline-first Android music player built with Kotlin, Jetpack Compose, Material 3, AndroidX Media3 ExoPlayer, and native LGPL-2.1+ FFmpeg integration.
+**Open-source, offline-first Android music player built with Material 3, Jetpack Compose, Media3 ExoPlayer, and LGPL FFmpeg**
 
-Repository: https://github.com/sureshsoudararajan/Yaazh
+[![Android CI](https://github.com/sureshsoudararajan/Yaazh/actions/workflows/ci.yml/badge.svg)](https://github.com/sureshsoudararajan/Yaazh/actions/workflows/ci.yml)
+[![Yaazh Release](https://github.com/sureshsoudararajan/Yaazh/actions/workflows/release.yml/badge.svg)](https://github.com/sureshsoudararajan/Yaazh/actions/workflows/release.yml)
+![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
+![API](https://img.shields.io/badge/API-26%2B%20(Android%208.0%2B)-brightgreen)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?logo=kotlin&logoColor=white)
+[![License: GPL v3+](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 
-## Highlights
-- **Offline-First & Privacy-Friendly:** Zero accounts, zero ads, zero telemetry/analytics. Audio scanning and playback run 100% offline; `INTERNET` is used solely when you enable or trigger online **LRCLIB** lyrics lookups.
-- **Extensive Format Compatibility:**
-  - **Media3 Native Tier:** MP3, AAC, M4A, WAV, FLAC, OGG Vorbis, Opus, AMR.
-  - **Native FFmpeg (`libavformat` / `libavcodec` / `libswresample`) Tier:** WMA (`wmav1`/`wmav2`/`wmapro`/`wmalossless`), AIFF, ALAC, APE (Monkey's Audio), WavPack (`wv`), TTA, AC-3, E-AC-3, DTS, DSD (`DSF`/`DFF` -> PCM), Matroska Audio (`MKA`), Core Audio Format (`CAF`), compiled with `-O3` and ARM NEON optimizations.
-- **Advanced Audio Engine:** Gapless playback, configurable crossfade, fade-in/out on pause, ReplayGain (`Track` / `Album`), soft-limited safe volume boost, channel balance, mono downmix, playback speed (`0.5x–3.0x`) & pitch, skip silence, sleep timer, shake-to-skip, Media3 lock-screen & notification controls, and Bluetooth audio support.
-- **Equalizer & Effects:** 5/10-band hardware equalizer (device-dependent), 14 built-in presets + custom preset CRUD, Bass Boost, Virtualizer, Loudness Enhancer.
-- **Library & Organization:** MediaStore + Storage Access Framework (SAF) folder scanning, incremental & rebuilt DB scans, duplicate detection, excluded folders, 13 library categories, file rename & optional All Files Access deletion, Room FTS4 instant search (synchronous IME input), playlists & smart playlists, M3U/M3U8 import & export.
-- **Lyrics & Tag Editor:**
-  - Strict local-first pipeline (Cache -> Embedded ID3 `SYLT`/`USLT`, FLAC Vorbis, MP4 `©lyr` with site-promo watermark filtering -> Local `.lrc`/`.txt` sidecars -> optional [LRCLIB](https://lrclib.net) API).
-  - Cleaned metadata normalization and automatic 3-pass LRCLIB fallback (`Title + Artist` -> `Title alone` -> `First two words`) with strict duration & version verification.
-  - Synchronized LRC scrolling paused only on manual user drag, adjustable font size, fullscreen mode, `.lrc` picker, paste/manual editor, manual LRCLIB search dialog, and a **Fetch Lyrics** shortcut on Home.
-  - ID3v2 / FLAC / MP4 metadata & artwork editor with explicit write confirmation.
-- **Material 3 Customization & Home Widgets:**
-  - 12 color presets, Light / Dark / System / AMOLED Black modes, Dynamic Color (Material You), custom accent/background colors, **10+** rotational/vinyl artwork styles, **5+** progress/waveform bar styles, Standard & Minimal Now Playing layouts with dynamic artwork palette extraction.
-  - Direct native `AppWidgetProvider` **Compact** & **Large** home-screen widgets with artwork thumbnails, format badge, playback controls, 4 widget themes (`Theme Match`, `Dark Glass`, `AMOLED Black`, `Primary Tint`), corner radius (`0–32 dp`), and background transparency (`1%–100%`).
-  - Redesigned Settings & About experience with UPI QR sponsor card and app shortcuts.
+</div>
 
-## Architecture
-Multi-module Clean Architecture + MVVM:
-- `app` — Navigation shell, permissions coordinator, direct `RemoteViews` home-screen widgets, app shortcuts, ART baseline profile, and R8 configuration
-- `core:model` / `core:common` — Pure Kotlin domain models, formatters, path validation
-- `core:database` — Room database, entities, FTS4 search, foreign keys, transactions
-- `core:datastore` — Jetpack DataStore preferences
-- `core:audio` — Media3 ExoPlayer, `MediaLibraryService`, C++ JNI FFmpeg bridge (`-O3`), `YaazhAudioProcessor` DSP, `AudioEffectsController`
-- `core:ui` — Material 3 theme engine & reusable components
-- `domain` / `data` — Repository contracts & implementations, MediaStore/SAF scanners, M3U/LRC/LRCLIB/Tag parsers
-- `feature:*` — `home`, `library`, `player`, `search`, `playlist`, `equalizer`, `settings`
+---
 
-Documentation:
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [docs/lyrics.md](docs/lyrics.md)
-- [docs/performance.md](docs/performance.md)
-- [docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)
-- [PRIVACY.md](PRIVACY.md)
-- [CHANGELOG.md](CHANGELOG.md)
+Yaazh is a 16-module Jetpack Compose music player designed for local audio libraries on Android 8.0+ (`minSdk 26`, `targetSdk 36`, `compileSdk 37.2`). All scanning, metadata indexing, audio decoding, DSP processing, lyrics parsing, and playback happen locally on-device with zero telemetry, zero ads, and optional opt-in lyrics lookup.
+
+## Privacy & Permission Guarantees
+
+- **Zero Telemetry & Zero Ads:** No analytics SDKs, crash reporters, user accounts, or tracking identifiers anywhere in the dependency graph ([PRIVACY.md](PRIVACY.md)).
+- **Offline Audio Engine:** Native FFmpeg binaries (`libavformat`, `libavcodec`, `libswresample`, `libavutil`) are compiled under **LGPL-2.1-or-later** with `--disable-network`, `--disable-encoders`, and `--disable-muxers` ([docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)).
+- **Opt-In Online Lyrics Only (`INTERNET`):** Used strictly when **Fetch Lyrics Online (LRCLIB)** is enabled in Settings or when you tap **Get Lyrics** / **Fetch Lyrics** / search lyrics manually. Sends cleaned `track_name`, optional `artist_name`/`album_name`, and `duration` directly to `lrclib.net`.
+- **Nearby Devices (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`):** Requested with `android:usesPermissionFlags="neverForLocation"` on Android 12+ strictly to detect and route playback with paired Bluetooth headphones and speakers.
+- **Scoped Local Storage & Notifications:** Requests `READ_MEDIA_AUDIO` (or `READ_EXTERNAL_STORAGE` on API ≤ 32) for library discovery, optional `MANAGE_EXTERNAL_STORAGE` / SAF for direct tag editing and file operations, and `POST_NOTIFICATIONS` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK` for lock-screen and notification media controls.
+
+---
+
+## Architecture Overview
+
+Yaazh follows Clean Architecture + MVVM across 16 Gradle modules with unidirectional Compose state flow and strict separation between pure Kotlin domain/models (`:core:model`, `:core:common`, `:domain`) and Android frameworks.
+
+```mermaid
+flowchart TB
+    APP[":app<br/>Navigation, MainActivity, RemoteViews Widgets, Baseline Profile"] --> FEAT["Feature Modules<br/>:feature:home · :feature:library · :feature:player<br/>:feature:search · :feature:playlist · :feature:equalizer · :feature:settings"]
+    APP --> CORE_UI[":core:ui<br/>Material 3 Theme, 12 Presets, Vinyl/Wave Components"]
+    APP --> CORE_AUDIO
+    FEAT --> DOMAIN[":domain<br/>Pure Kotlin Repository Contracts & Use Cases"]
+    FEAT --> CORE_UI
+    DATA[":data<br/>MediaStore/SAF Scanner, Tag Editor, M3U, LRCLIB Client"] --> DOMAIN
+    DATA --> CORE_DB[":core:database<br/>Room 2.8 + FTS4 Search & Lyrics Cache"]
+    DATA --> CORE_DS[":core:datastore<br/>Jetpack DataStore Preferences"]
+    DATA --> CORE_AUDIO[":core:audio<br/>YaazhMediaSessionService, Media3 1.11, DSP, FFmpeg 7.1.1 JNI"]
+    CORE_DB --> CORE_MODEL[":core:model<br/>Immutable Models & Theme Enums"]
+    CORE_DS --> CORE_MODEL
+    CORE_AUDIO --> CORE_COMMON[":core:common<br/>Dispatchers, Formatters, PathValidator"]
+    DOMAIN --> CORE_MODEL
+```
+
+### Dual-Tier Audio & Lyrics Pipeline
+
+```mermaid
+flowchart LR
+    TRACK["Local Audio File<br/>(MediaStore / SAF / File)"] --> DETECTOR{"Format & Codec<br/>Router"}
+    DETECTOR -->|"Tier 1: MP3, AAC, WAV,<br/>FLAC, Vorbis, Opus, AMR"| MEDIA3["Media3 ExoPlayer 1.11.1<br/>Hardware / Platform MediaCodec"]
+    DETECTOR -->|"Tier 2 Fallback: ALAC, WMA, APE,<br/>WavPack, TTA, AC-3, E-AC-3, DTS, DSD, MKA, CAF"| FFMPEG["LGPL FFmpeg 7.1.1 Native JNI<br/>(-O3 + ARM NEON)"]
+    MEDIA3 --> DSP["Yaazh Audio Processor<br/>ReplayGain, Balance, Mono, Fade"]
+    FFMPEG --> DSP
+    DSP --> OUT["AudioTrack + 5/10-Band Equalizer + MediaSession"]
+
+    LYRICS_REQ["Open Now Playing / Get Lyrics"] --> CACHE["1. Room Lyrics Cache"]
+    CACHE -->|Miss| EMB["2. Embedded Tags + Sidecar .lrc/.txt<br/>(Promo Watermark Filter)"]
+    EMB -->|"Miss & Opt-in"| LRC1["3. LRCLIB Title + Artist"]
+    LRC1 -->|Miss| LRC2["4. LRCLIB Cleaned Title Alone"]
+    LRC2 -->|Miss| LRC3["5. LRCLIB First Two Words Fallback"]
+```
+
+---
+
+## Core Features
+
+### Dual-Tier Audio Playback & DSP Engine
+- **Broad Format Support:** Native Media3 (`MP3`, `AAC`, `WAV`, `FLAC`, `OGG Vorbis`, `Opus`, `AMR`) paired with a custom C++ JNI / LGPL-2.1 FFmpeg 7.1.1 pipeline supporting `ALAC`, `WMA` (`v1`/`v2`/`pro`/`lossless`), `AIFF`, `APE`, `WavPack`, `TTA`, `AC-3`, `E-AC-3`, `DTS`, `DSD` (`DSF`/`DFF`), `MKA`, and `CAF`.
+- **Media3 Session Service:** Persistent foreground `YaazhMediaSessionService` with lock-screen artwork/metadata, Bluetooth AVRCP controls, gapless playback, crossfade, fade-in/out on pause, speed (`0.5x–3.0x`) and pitch controls, skip silence, sleep timer, shake-to-skip, and per-track decoder diagnostics.
+- **Audio DSP & Equalizer:** Built-in `YaazhAudioProcessor` handling ReplayGain, soft-limited gain/volume boost, stereo balance, mono downmix, and a 5/10-band equalizer shipped with **15 built-in presets** plus custom user presets.
+
+### Synced Lyrics & Cascading LRCLIB Lookup
+- **Priority Pipeline:** Checks local Room lyrics cache, then embedded tags (`ID3v2` `SYLT`/`USLT`, `FLAC` Vorbis comments, `MP4` `©lyr`), then same-folder `.lrc`/`.txt` sidecars, automatically filtering promotional site watermark lines before display.
+- **Cascading Online Search (`lrclib.net`):** Automatically strips tags/URLs (`- MassTamilan.com`, `[320kbps]`, etc.) via `LyricsNormalizer` and cascades through `Title + Artist` → `Title alone` → `First two words` without extra user prompts when local lyrics are missing.
+- **Interactive Controls:** Always-available **Get Lyrics**, **Add .LRC**, and **Paste Lyric** actions, user-drag-aware auto-scroll (`collectIsDraggedAsState`), tap-to-seek lines, fullscreen lyrics mode, adjustable text size, and a Home-screen **Fetch Lyrics** shortcut for batch library updates.
+
+### Library, Search & Metadata Editor
+- **Incremental Local Scanner:** Coroutine-backed MediaStore + Storage Access Framework (SAF) indexer with folder exclusion filters, 13 smart/browsing categories (`All Songs`, `Albums`, `Artists`, `Albums by Artist`, `Genres`, `Folders`, `Playlists`, `Recently Added`, `Recently Played`, `Most Played`, `Favorites`, `Downloads`, `Large Files`), and M3U/M3U8 playlist import/export.
+- **Room FTS4 Instant Search:** Fast full-text search across tracks, artists, albums, and genres paired with audio format filter chips and synchronous `TextFieldValue` input handling to prevent fast-typing letter reordering.
+- **Background Tag & Art Editor:** View and edit ID3v2 / FLAC / MP4 metadata and embedded cover art cleanly off the main thread (`Dispatchers.IO`).
+
+### Material 3 Customization & Home Screen Widgets
+- **Deep Personalization:** **12 theme color presets** (plus custom accent colors & Material You dynamic colors), Light / Dark / System / AMOLED Black modes, **12 Now Playing artwork styles** (Vinyl Disc, Holographic CD, Cassette Reels, Pulsing Halo, Vinyl + Sleeve, Orbit Rings, Material Card, Polaroid Frame, Hexagon Badge, Aurora Glow, Breathing Cover, Spinning Tile), **6 progress bar styles**, customizable Home sections, and list density controls.
+- **Native RemoteViews Home Widgets:** Direct `AppWidgetProvider` **Compact (`YaazhCompactWidgetReceiver`)** and **Large (`YaazhLargeWidgetReceiver`)** widgets updating instantaneously without background WorkManager constraints, complete with artwork thumbnails, audio format pill, Play/Pause/Previous/Next controls, **4 widget themes**, corner radius (`0–32 dp`), and **1%–100% background transparency** slider.
+
+---
+
+## Downloading & Verifying Official Releases
+
+Signed multi-architecture APKs, debug APKs, R8 `mapping.txt`, and `SHA256SUMS.txt` are published automatically on [GitHub Releases](https://github.com/sureshsoudararajan/Yaazh/releases) whenever a release tag (`v*`) is pushed.
+
+### Release Asset Matrix (`v1.0.0`)
+
+| Asset File | Target Devices / Purpose | Variant |
+| :--- | :--- | :--- |
+| `yaazh-v1.0.0-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
+| `yaazh-v1.0.0-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
+| `yaazh-v1.0.0-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
+| `yaazh-v1.0.0-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8) |
+| `yaazh-v1.0.0-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8) |
+| `yaazh-v1.0.0-arm64-v8a-debug.apk` | 64-bit ARM debug APK (`StrictMode` enabled) | Debug |
+| `yaazh-v1.0.0-armeabi-v7a-debug.apk` | 32-bit ARM debug APK | Debug |
+| `yaazh-v1.0.0-x86_64-debug.apk` | x86_64 debug APK | Debug |
+| `yaazh-v1.0.0-x86-debug.apk` | x86 debug APK | Debug |
+| `yaazh-v1.0.0-universal-debug.apk` | Universal debug APK | Debug |
+| `yaazh-v1.0.0-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
+| `SHA256SUMS.txt` | Sorted SHA-256 digests covering all `.apk` & `mapping.txt` files | Integrity Manifest |
+
+Verify downloaded assets before installing:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+adb install -r yaazh-v1.0.0-arm64-v8a.apk
+```
+
+---
+
+## Project Structure
+
+```text
+Yaazh/
+├── app/                         # Application entry, MainActivity, Navigation, RemoteViews widgets, R8 rules, Baseline Profile
+├── core/
+│   ├── audio/                   # Media3 ExoPlayer, YaazhMediaSessionService, DSP, C++/JNI & LGPL FFmpeg 7.1.1 build
+│   ├── common/                  # Coroutine dispatchers, formatters, URI/path validator
+│   ├── database/                # Room database, DAOs, FTS4 tables, lyrics cache
+│   ├── datastore/               # Preferences DataStore schemas & sources
+│   ├── model/                   # Pure Kotlin domain models, enums, EQ presets, theme models
+│   └── ui/                      # Shared Material 3 theme, adaptive components, vinyl/wave renderers, QR helper
+├── data/                        # MediaStore/SAF scanner, audio tag reader/editor, M3U, LRCLIB client, repositories
+├── domain/                      # Pure Kotlin repository interfaces & use cases
+├── feature/
+│   ├── equalizer/               # Multi-band Equalizer & audio effects UI
+│   ├── home/                    # Personalized dashboard & Fetch Lyrics batch action
+│   ├── library/                 # 13-category browser, folder exclusion, file actions
+│   ├── player/                  # Now Playing screen, queue, synced/plain lyrics & editor
+│   ├── playlist/                # Playlists CRUD & M3U import/export UI
+│   ├── search/                  # Instant FTS4 search UI
+│   └── settings/                # Appearance, Playback, Lyrics/LRCLIB, Widget & About screens
+├── scripts/
+│   └── build_ffmpeg_android.sh  # Reproducible LGPL-2.1+ FFmpeg 7.1.1 cross-compilation script
+├── docs/
+│   ├── ARCHITECTURE.md          # Detailed system architecture
+│   ├── FFMPEG_LICENSING.md      # Enabled FFmpeg demuxers/decoders & LGPL compliance
+│   ├── IMPLEMENTATION_PLAN.md   # Implementation milestones & module design
+│   ├── lyrics.md                # Synced/cascading lyrics pipeline design
+│   └── performance.md           # Profiling, StrictMode, R8, & Baseline Profile guide
+└── .github/workflows/           # GitHub Actions CI & signed Multi-ABI Release pipelines
+```
+
+---
 
 ## Building from Source
-1. Ensure Android SDK (Compile SDK 37 / Target SDK 36 / Min SDK 26), NDK r27 (`27.3.13750724`), and CMake `3.31.5` are installed.
-2. Build LGPL FFmpeg shared libraries for Android ABIs:
-   ```bash
-   ./scripts/build_ffmpeg_android.sh 7.1.1
-   ```
-3. Run unit tests, lint, and build APKs (`releaseLike` builds an R8-minified APK signed with debug keys for profiling):
-   ```bash
-   ./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug assembleDebug assembleReleaseLike
-   ```
 
-## Signed GitHub Releases
-Tagging `v*` (e.g., `v1.0.0`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies tests & lint, signs R8-minified per-architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and universal APKs using the repository's 4 signing secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`), and publishes release APKs, debug APKs, R8 mapping, and `SHA256SUMS.txt` to GitHub Releases.
+### Prerequisites
 
-## License
-Licensed under **GNU GPL-3.0-or-later**. See [LICENSE](LICENSE) and [docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md).
+| Component | Version / Requirement |
+| :--- | :--- |
+| **JDK** | Java 21 (Temurin recommended; `compileOptions` Java 17) |
+| **Gradle Wrapper** | `9.6.0` |
+| **Android Gradle Plugin** | `9.5.3` |
+| **Kotlin** | `2.2.10` (KSP `2.3.14`) |
+| **Android SDK** | `compileSdk 37` (minor API 2), `targetSdk 36`, `minSdk 26` |
+| **NDK & CMake** | Android NDK `27.3.13750724`, CMake `3.31.5` |
+| **Build Tools** | `curl`, `tar`, `xz-utils`, `make` (for building FFmpeg) |
+
+### Local Build & Verification
+
+```bash
+# 1. Clone the repository
+git clone git@github.com:sureshsoudararajan/Yaazh.git
+cd Yaazh
+
+# 2. Cross-compile LGPL-2.1+ FFmpeg 7.1.1 for all 4 Android ABIs & stage jniLibs
+chmod +x gradlew scripts/build_ffmpeg_android.sh
+./scripts/build_ffmpeg_android.sh 7.1.1
+
+# 3. Run unit tests, Android Lint, and build debug + R8 releaseLike APKs
+./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug assembleDebug assembleReleaseLike --no-daemon
+```
+
+> **Tip:** On constrained CI/dev machines, append `--max-workers=2` to keep Gradle peak memory usage low.
+
+### Building Signed Multi-Architecture Releases Locally
+
+```bash
+export RELEASE_KEYSTORE_PATH="/absolute/path/to/yaazh-release.keystore"
+export RELEASE_KEYSTORE_PASSWORD="your-keystore-password"
+export RELEASE_KEY_ALIAS="your-key-alias"
+export RELEASE_KEY_PASSWORD="your-key-password"
+
+./gradlew :app:assembleRelease :app:assembleDebug -PenableAbiSplits=true --no-daemon
+```
+
+> **Optional maintainer donation handle:** Build-time UPI QR details are intentionally not hardcoded in source control so forks never inherit an unrelated payment address. Maintainers can pass `-PyaazhDeveloperUpiId=<upi_id>` or set `YAAZH_DEVELOPER_UPI_ID` when building.
+
+---
+
+## CI/CD & GitHub Actions Secrets
+
+- **Continuous Integration ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs on every push/PR to `main`. Validates the Gradle wrapper, sets up JDK 21 & Android SDK (`setup-android@v4`), installs NDK `27.3.13750724` + CMake `3.31.5`, caches Gradle & FFmpeg artifacts, executes all unit test suites and `lintDebug`, and builds `debug` + `releaseLike` APKs.
+- **Automated Signed Releases ([.github/workflows/release.yml](.github/workflows/release.yml)):** Triggered by `v*` tag pushes or manual `workflow_dispatch`. Validates secrets & semver tag format, runs tests + lint, builds signed per-ABI + universal release APKs and debug APKs (`-PenableAbiSplits=true`), verifies every release APK signature with `apksigner verify --print-certs`, packages `mapping.txt` and `SHA256SUMS.txt`, and publishes the GitHub Release.
+- **Required Repository Secrets (4):**
+  - `RELEASE_KEYSTORE_BASE64`: Base64-encoded JKS/PKCS12 signing keystore (`base64 -w 0 yaazh-release.keystore`)
+  - `RELEASE_KEYSTORE_PASSWORD`: Keystore password
+  - `RELEASE_KEY_ALIAS`: Signing key alias inside the keystore
+  - `RELEASE_KEY_PASSWORD`: Signing key password
+
+---
+
+## Key Dependencies & Licenses
+
+| Library | Version | License | Purpose |
+| :--- | :--- | :--- | :--- |
+| [AndroidX Media3](https://developer.android.com/media/media3) | `1.11.1` | Apache-2.0 | ExoPlayer, MediaSessionService, Extractors |
+| [FFmpeg](https://ffmpeg.org/) | `7.1.1` | LGPL-2.1-or-later | Tier 2 native audio demuxing & decoding |
+| [Jetpack Compose BOM & Material 3](https://developer.android.com/compose) | `2026.11.01` / `1.5.0` | Apache-2.0 | Declarative Material 3 UI & dynamic theming |
+| [Room](https://developer.android.com/training/data-storage/room) | `2.8.5` | Apache-2.0 | Local track DB, FTS4 search, lyrics cache |
+| [Jetpack DataStore](https://developer.android.com/topic/libraries/architecture/datastore) | `1.3.0` | Apache-2.0 | Preferences & playback settings persistence |
+| [Dagger Hilt](https://dagger.dev/hilt/) | `2.60.1` | Apache-2.0 | Compile-time dependency injection |
+| [Coil 3](https://coil-kt.github.io/coil/) | `2.7.0` | Apache-2.0 | Async album art decoding & caching |
+| [ProfileInstaller](https://developer.android.com/topic/performance/baselineprofiles) | `1.4.0` | Apache-2.0 | Startup & scroll Baseline Profile installation |
+| [Robolectric](https://robolectric.org/) & [Turbine](https://github.com/cashapp/turbine) | `4.14.1` / `1.2.0` | MIT / Apache-2.0 | Unit, widget RemoteViews & Flow testing |
+
+---
+
+## Support & Project Docs
+
+- **Support the Developer:** Sponsor ongoing open-source maintenance via [GitHub Sponsors](https://github.com/sponsors/sureshsoudararajan) or the in-app **About → Support Developer** screen.
+- **Documentation:** [Changelog](CHANGELOG.md) · [Development Status](DEVELOPMENT_STATUS.md) · [Privacy Policy](PRIVACY.md) · [Security Policy](SECURITY.md) · [FFmpeg Licensing](docs/FFMPEG_LICENSING.md) · [Performance Guide](docs/performance.md) · [Architecture](docs/ARCHITECTURE.md)
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- **License:** Distributed under the **GNU General Public License v3.0 or later** ([LICENSE](LICENSE)).

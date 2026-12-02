@@ -25,7 +25,7 @@ Yaazh/
 ├── feature/
 │   ├── home/                 # Home dashboard, top Search entry, Fetch Lyrics shortcut, customizable carousels
 │   ├── library/              # Songs, Albums, Artists, Genres, Folders, Favorites, Downloads, Large files
-│   ├── player/               # Now Playing (Standard/Minimal, 10+ art & 5+ wave styles), Queue, Lyrics, Tag Editor
+│   ├── player/               # Now Playing (Standard/Minimal, 12 art & 6 wave styles), Queue, Lyrics, Tag Editor
 │   ├── search/               # Instant FTS4 local search with synchronous TextFieldValue input, history & filters
 │   ├── playlist/             # Manual & Smart playlists, M3U/M3U8 import/export, drag-reorder
 │   ├── equalizer/            # 5/10-band EQ, Presets, BassBoost, Virtualizer, Loudness, Balance, ReplayGain

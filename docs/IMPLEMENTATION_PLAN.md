@@ -14,7 +14,7 @@ All 9 implementation phases plus initial release (`v1.0.0`) polish items are com
 - 13 library categories, file rename & delete, optional All Files Access dialog, and lag-free synchronous `TextFieldValue` search.
 
 ## 4. Player Interface, Equalizer & Lyrics (`feature:player`, `feature:equalizer`)
-- **10+** rotational/vinyl artwork styles, **5+** wave/progress bar styles, `Standard` & `Minimal` Now Playing layouts, dynamic artwork Palette tinting, Queue management, speed/pitch controls, Sleep Timer, ReplayGain, crossfade, 5/10-band Equalizer, 14 presets + custom presets.
+- **12** rotational/vinyl artwork styles, **6** wave/progress bar styles, `Standard` & `Minimal` Now Playing layouts, dynamic artwork Palette tinting, Queue management, speed/pitch controls, Sleep Timer, ReplayGain, crossfade, 5/10-band Equalizer, 15 built-in presets + custom presets.
 - Local-first lyrics pipeline with ID3/Vorbis/MP4 embedded reading, promo watermark skipping, `.lrc`/`.txt` sidecars, cascading 3-pass LRCLIB lookup (`docs/lyrics.md`), user-drag-only sync pause (`collectIsDraggedAsState`), and ID3/Vorbis/MP4 metadata editor.
 
 ## 5. Widgets, Performance & Signed Release CI/CD
