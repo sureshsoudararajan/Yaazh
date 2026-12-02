@@ -2,11 +2,15 @@ package com.sureshsoudararajan.yaazh.widget
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -14,58 +18,11 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.util.Log
+import android.view.View
 import android.widget.RemoteViews
-import androidx.annotation.LayoutRes
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.glance.ColorFilter
-import androidx.glance.GlanceId
-import androidx.glance.GlanceModifier
-import androidx.glance.GlanceTheme
-import androidx.glance.Image
-import androidx.glance.ImageProvider
-import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionStartActivity
-import androidx.glance.action.clickable
-import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetManager
-import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
-import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.state.updateAppWidgetState
-import androidx.glance.background
-import androidx.glance.color.ColorProvider as dayNightColorProvider
-import androidx.glance.currentState
-import androidx.glance.unit.ColorProvider
-import androidx.glance.layout.Alignment
-import androidx.glance.layout.Box
-import androidx.glance.layout.Column
-import androidx.glance.layout.ContentScale
-import androidx.glance.layout.Row
-import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.fillMaxWidth
-import androidx.glance.layout.height
-import androidx.glance.layout.padding
-import androidx.glance.layout.size
-import androidx.glance.layout.width
-import androidx.glance.state.PreferencesGlanceStateDefinition
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
+import androidx.annotation.DrawableRes
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.DrawableCompat
 import com.sureshsoudararajan.yaazh.MainActivity
 import com.sureshsoudararajan.yaazh.R
 import com.sureshsoudararajan.yaazh.core.audio.PlaybackController
@@ -87,23 +44,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
-object WidgetStateKeys {
-    val TITLE = stringPreferencesKey("widget_title")
-    val ARTIST = stringPreferencesKey("widget_artist")
-    val ALBUM = stringPreferencesKey("widget_album")
-    val FORMAT_BADGE = stringPreferencesKey("widget_format_badge")
-    val ARTWORK_URI = stringPreferencesKey("widget_artwork_uri")
-    val IS_PLAYING = booleanPreferencesKey("widget_is_playing")
-
-    val THEME_STYLE = stringPreferencesKey("widget_theme_style")
-    val SHOW_ALBUM = booleanPreferencesKey("widget_show_album")
-    val SHOW_PREV = booleanPreferencesKey("widget_show_prev")
-    val CORNER_RADIUS_DP = intPreferencesKey("widget_corner_radius")
-    val TRANSPARENCY_PERCENT = intPreferencesKey("widget_transparency")
-    val ACCENT_ARGB = longPreferencesKey("widget_accent_argb")
-    val THEME_MODE = stringPreferencesKey("widget_theme_mode")
-    val REFRESH_NONCE = longPreferencesKey("widget_refresh_nonce")
+object WidgetActions {
+    const val ACTION_REFRESH = "com.sureshsoudararajan.yaazh.ACTION_REFRESH_WIDGETS"
+    const val ACTION_TOGGLE_PLAY = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_TOGGLE_PLAY"
+    const val ACTION_NEXT = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_NEXT"
+    const val ACTION_PREVIOUS = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_PREVIOUS"
 }
 
 @EntryPoint
@@ -113,176 +60,167 @@ interface WidgetEntryPoint {
     fun preferencesRepository(): PreferencesRepository
 }
 
-class WidgetTogglePlayAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        runCatching {
-            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
-                .playbackController().togglePlayPause()
-        }
-    }
-}
-
-class WidgetNextAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        runCatching {
-            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
-                .playbackController().skipToNext()
-        }
-    }
-}
-
-class WidgetPreviousAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        runCatching {
-            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
-                .playbackController().skipToPrevious()
-        }
-    }
-}
-
-internal data class ResolvedWidgetStyle(
-    val background: ColorProvider,
-    val cardInner: ColorProvider,
-    val controlButtonBg: ColorProvider,
-    val titleColor: ColorProvider,
-    val subtitleColor: ColorProvider,
-    val accentBg: ColorProvider,
-    val accentContent: ColorProvider,
-    val badgeBg: ColorProvider,
-    val badgeContent: ColorProvider,
-    val cornerRadius: Dp,
+internal data class ResolvedWidgetColors(
+    val surfaceArgb: Int,
+    val innerArgb: Int,
+    val controlBtnArgb: Int,
+    val titleArgb: Int,
+    val subtitleArgb: Int,
+    val accentArgb: Int,
+    val accentContentArgb: Int,
+    val badgeBgArgb: Int,
+    val badgeContentArgb: Int,
+    val cornerRadiusPx: Float,
     val showAlbum: Boolean,
     val showPrev: Boolean,
 )
 
-internal fun resolveWidgetStyle(
-    prefs: Preferences,
-    fallbackAppearance: AppearancePreferences,
-): ResolvedWidgetStyle {
-    val themeStyle = prefs[WidgetStateKeys.THEME_STYLE]
-        ?.let { name -> WidgetThemeStyle.entries.firstOrNull { it.name == name } }
-        ?: fallbackAppearance.widgetThemeStyle
-    val themeMode = prefs[WidgetStateKeys.THEME_MODE]
-        ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } }
-        ?: fallbackAppearance.themeMode
-    val showAlbum = prefs[WidgetStateKeys.SHOW_ALBUM] ?: fallbackAppearance.widgetShowAlbum
-    val showPrev = prefs[WidgetStateKeys.SHOW_PREV] ?: fallbackAppearance.widgetShowPreviousButton
-    val cornerDp = (prefs[WidgetStateKeys.CORNER_RADIUS_DP] ?: fallbackAppearance.widgetCornerRadiusDp)
-        .coerceIn(0, 32).dp
-    val transparencyPercent = (prefs[WidgetStateKeys.TRANSPARENCY_PERCENT] ?: fallbackAppearance.widgetTransparencyPercent)
-        .coerceIn(1, 100)
-    // Scale existing theme surface alpha smoothly: 1% transparency keeps solid feel; 100% makes container transparent
-    val opacityScale = if (transparencyPercent <= 1) 1f else (100 - transparencyPercent) / 99f
-    val accentInt = (prefs[WidgetStateKeys.ACCENT_ARGB]
-        ?: fallbackAppearance.customAccentArgb?.toLong()
-        ?: fallbackAppearance.themePreset.primaryArgb.toLong()).toInt()
-    val accent = Color(accentInt)
-    val accentSoft = Color(
-        red = accent.red,
-        green = accent.green,
-        blue = accent.blue,
-        alpha = 0.22f,
-    )
+internal fun resolveWidgetColors(
+    appearance: AppearancePreferences,
+    isSystemNight: Boolean,
+): ResolvedWidgetColors {
+    val accentArgb = (appearance.customAccentArgb?.toLong() ?: appearance.themePreset.primaryArgb.toLong()).toInt()
+    val r = Color.red(accentArgb)
+    val g = Color.green(accentArgb)
+    val b = Color.blue(accentArgb)
+    val badgeBg = Color.argb(56, r, g, b)
 
-    val daySurface: Color
-    val nightSurface: Color
-    val dayInner: Color
-    val nightInner: Color
-    val dayCtrl: Color
-    val nightCtrl: Color
-    val dayTitle: Color
-    val nightTitle: Color
-    val daySub: Color
-    val nightSub: Color
+    val transparency = appearance.widgetTransparencyPercent.coerceIn(1, 100)
+    val opacityScale = if (transparency <= 1) 1f else (100 - transparency) / 99f
 
-    when (themeStyle) {
+    val useDark = when (appearance.themeMode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED_BLACK -> true
+        ThemeMode.SYSTEM -> isSystemNight
+    }
+
+    val rawSurface: Int
+    val rawInner: Int
+    val rawCtrl: Int
+    val titleColor: Int
+    val subColor: Int
+
+    when (appearance.widgetThemeStyle) {
         WidgetThemeStyle.DARK_GLASS -> {
-            daySurface = Color(0xDF161923)
-            nightSurface = Color(0xDF12151E)
-            dayInner = Color(0x33FFFFFF)
-            nightInner = Color(0x22FFFFFF)
-            dayCtrl = Color(0x28FFFFFF)
-            nightCtrl = Color(0x28FFFFFF)
-            dayTitle = Color(0xFFF6F7FB)
-            nightTitle = Color(0xFFF6F7FB)
-            daySub = Color(0xFFB8C0D4)
-            nightSub = Color(0xFFB8C0D4)
+            rawSurface = Color.argb(0xDF, 0x16, 0x19, 0x23)
+            rawInner = Color.argb(0x33, 0xFF, 0xFF, 0xFF)
+            rawCtrl = Color.argb(0x28, 0xFF, 0xFF, 0xFF)
+            titleColor = 0xFFF6F7FB.toInt()
+            subColor = 0xFFB8C0D4.toInt()
         }
         WidgetThemeStyle.AMOLED_BLACK -> {
-            daySurface = Color(0xFF000000)
-            nightSurface = Color(0xFF000000)
-            dayInner = Color(0xFF14151B)
-            nightInner = Color(0xFF14151B)
-            dayCtrl = Color(0xFF1F212B)
-            nightCtrl = Color(0xFF1F212B)
-            dayTitle = Color.White
-            nightTitle = Color.White
-            daySub = Color(0xFFA0A7B8)
-            nightSub = Color(0xFFA0A7B8)
+            rawSurface = 0xFF000000.toInt()
+            rawInner = 0xFF14151B.toInt()
+            rawCtrl = 0xFF1F212B.toInt()
+            titleColor = Color.WHITE
+            subColor = 0xFFA0A7B8.toInt()
         }
         WidgetThemeStyle.PRIMARY_TINT -> {
-            val blendedDay = Color(
-                red = (0.14f + accent.red * 0.28f).coerceIn(0f, 1f),
-                green = (0.15f + accent.green * 0.28f).coerceIn(0f, 1f),
-                blue = (0.18f + accent.blue * 0.28f).coerceIn(0f, 1f),
-                alpha = 1f,
-            )
-            daySurface = blendedDay
-            nightSurface = blendedDay
-            dayInner = Color(0x24FFFFFF)
-            nightInner = Color(0x24FFFFFF)
-            dayCtrl = Color(0x2EFFFFFF)
-            nightCtrl = Color(0x2EFFFFFF)
-            dayTitle = Color.White
-            nightTitle = Color.White
-            daySub = Color(0xFFE0E5F2)
-            nightSub = Color(0xFFE0E5F2)
+            val br = (36 + (r * 0.28f)).roundToInt().coerceIn(0, 255)
+            val bg = (38 + (g * 0.28f)).roundToInt().coerceIn(0, 255)
+            val bb = (46 + (b * 0.28f)).roundToInt().coerceIn(0, 255)
+            rawSurface = Color.argb(0xFF, br, bg, bb)
+            rawInner = Color.argb(0x24, 0xFF, 0xFF, 0xFF)
+            rawCtrl = Color.argb(0x2E, 0xFF, 0xFF, 0xFF)
+            titleColor = Color.WHITE
+            subColor = 0xFFE0E5F2.toInt()
         }
         WidgetThemeStyle.THEME_MATCH -> {
-            val forceDark = themeMode == ThemeMode.DARK || themeMode == ThemeMode.AMOLED_BLACK
-            val darkSurface = if (themeMode == ThemeMode.AMOLED_BLACK) Color(0xFF050507) else Color(0xFF191C24)
-            val lightSurface = if (forceDark) darkSurface else Color(0xFFF5F6FA)
-            val darkTitle = Color(0xFFF3F4F8)
-            val lightTitle = if (forceDark) darkTitle else Color(0xFF151822)
-            val darkSub = Color(0xFFB0B7C6)
-            val lightSub = if (forceDark) darkSub else Color(0xFF555E70)
-
-            daySurface = if (themeMode == ThemeMode.LIGHT) Color(0xFFF5F6FA) else lightSurface
-            nightSurface = darkSurface
-            dayInner = if (themeMode == ThemeMode.LIGHT) Color(0xFFE9ECF5) else if (forceDark) Color(0xFF232734) else Color(0xFFE9ECF5)
-            nightInner = Color(0xFF232734)
-            dayCtrl = if (themeMode == ThemeMode.LIGHT) Color(0xFFE2E6F2) else if (forceDark) Color(0xFF2A2F3D) else Color(0xFFE2E6F2)
-            nightCtrl = Color(0xFF2A2F3D)
-            dayTitle = lightTitle
-            nightTitle = darkTitle
-            daySub = lightSub
-            nightSub = darkSub
+            if (useDark) {
+                rawSurface = if (appearance.themeMode == ThemeMode.AMOLED_BLACK) 0xFF050507.toInt() else 0xFF191C24.toInt()
+                rawInner = 0xFF232734.toInt()
+                rawCtrl = 0xFF2A2F3D.toInt()
+                titleColor = 0xFFF3F4F8.toInt()
+                subColor = 0xFFB0B7C6.toInt()
+            } else {
+                rawSurface = 0xFFF5F6FA.toInt()
+                rawInner = 0xFFE9ECF5.toInt()
+                rawCtrl = 0xFFE2E6F2.toInt()
+                titleColor = 0xFF151822.toInt()
+                subColor = 0xFF555E70.toInt()
+            }
         }
     }
 
-    return ResolvedWidgetStyle(
-        background = dayNightColorProvider(
-            day = daySurface.copy(alpha = (daySurface.alpha * opacityScale).coerceIn(0f, 1f)),
-            night = nightSurface.copy(alpha = (nightSurface.alpha * opacityScale).coerceIn(0f, 1f)),
-        ),
-        cardInner = dayNightColorProvider(
-            day = dayInner.copy(alpha = (dayInner.alpha * opacityScale).coerceIn(0f, 1f)),
-            night = nightInner.copy(alpha = (nightInner.alpha * opacityScale).coerceIn(0f, 1f)),
-        ),
-        controlButtonBg = dayNightColorProvider(
-            day = dayCtrl.copy(alpha = (dayCtrl.alpha * (0.35f + 0.65f * opacityScale)).coerceIn(0f, 1f)),
-            night = nightCtrl.copy(alpha = (nightCtrl.alpha * (0.35f + 0.65f * opacityScale)).coerceIn(0f, 1f)),
-        ),
-        titleColor = dayNightColorProvider(day = dayTitle, night = nightTitle),
-        subtitleColor = dayNightColorProvider(day = daySub, night = nightSub),
-        accentBg = dayNightColorProvider(day = accent, night = accent),
-        accentContent = dayNightColorProvider(day = Color.White, night = Color.White),
-        badgeBg = dayNightColorProvider(day = accentSoft, night = accentSoft),
-        badgeContent = dayNightColorProvider(day = accent, night = accent),
-        cornerRadius = cornerDp,
-        showAlbum = showAlbum,
-        showPrev = showPrev,
+    return ResolvedWidgetColors(
+        surfaceArgb = scaleAlpha(rawSurface, opacityScale),
+        innerArgb = scaleAlpha(rawInner, opacityScale),
+        controlBtnArgb = scaleAlpha(rawCtrl, 0.35f + 0.65f * opacityScale),
+        titleArgb = titleColor,
+        subtitleArgb = subColor,
+        accentArgb = accentArgb,
+        accentContentArgb = Color.WHITE,
+        badgeBgArgb = badgeBg,
+        badgeContentArgb = accentArgb,
+        cornerRadiusPx = (appearance.widgetCornerRadiusDp.coerceIn(0, 32) * 1.5f),
+        showAlbum = appearance.widgetShowAlbum,
+        showPrev = appearance.widgetShowPreviousButton,
     )
+}
+
+private fun scaleAlpha(argb: Int, scale: Float): Int {
+    val a = (Color.alpha(argb) * scale).roundToInt().coerceIn(0, 255)
+    return Color.argb(a, Color.red(argb), Color.green(argb), Color.blue(argb))
+}
+
+private fun renderRoundedRectBitmap(
+    widthPx: Int,
+    heightPx: Int,
+    colorArgb: Int,
+    cornerRadiusPx: Float,
+): Bitmap {
+    val bmp = Bitmap.createBitmap(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    if (Color.alpha(colorArgb) > 0) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorArgb }
+        canvas.drawRoundRect(
+            RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
+            cornerRadiusPx,
+            cornerRadiusPx,
+            paint,
+        )
+    }
+    return bmp
+}
+
+private fun renderRoundedIconBitmap(
+    context: Context,
+    sizePx: Int,
+    cornerRadiusPx: Float,
+    bgArgb: Int,
+    @DrawableRes iconRes: Int,
+    iconTintArgb: Int,
+    iconPaddingPx: Int,
+): Bitmap {
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgArgb }
+    canvas.drawRoundRect(RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), cornerRadiusPx, cornerRadiusPx, paint)
+
+    ContextCompat.getDrawable(context, iconRes)?.mutate()?.let { rawDrawable ->
+        val wrapped = DrawableCompat.wrap(rawDrawable)
+        DrawableCompat.setTint(wrapped, iconTintArgb)
+        wrapped.setBounds(iconPaddingPx, iconPaddingPx, sizePx - iconPaddingPx, sizePx - iconPaddingPx)
+        wrapped.draw(canvas)
+    }
+    return bmp
+}
+
+private fun renderTintedVectorBitmap(
+    context: Context,
+    sizePx: Int,
+    @DrawableRes iconRes: Int,
+    iconTintArgb: Int,
+): Bitmap {
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    ContextCompat.getDrawable(context, iconRes)?.mutate()?.let { rawDrawable ->
+        val wrapped = DrawableCompat.wrap(rawDrawable)
+        DrawableCompat.setTint(wrapped, iconTintArgb)
+        wrapped.setBounds(0, 0, sizePx, sizePx)
+        wrapped.draw(canvas)
+    }
+    return bmp
 }
 
 private suspend fun loadRoundedArtworkBitmap(
@@ -341,454 +279,87 @@ private fun decodeSampledFile(path: String, targetSize: Int): Bitmap? {
     return BitmapFactory.decodeFile(path, opts)
 }
 
-@Composable
-private fun WidgetThumbnail(
-    bitmap: Bitmap?,
-    style: ResolvedWidgetStyle,
-    size: Dp,
-    cornerRadius: Dp,
-) {
-    if (bitmap != null) {
-        Image(
-            provider = ImageProvider(bitmap),
-            contentDescription = "Album art",
-            contentScale = ContentScale.Crop,
-            modifier = GlanceModifier.size(size),
-        )
-    } else {
-        Box(
-            modifier = GlanceModifier
-                .size(size)
-                .cornerRadius(cornerRadius)
-                .background(style.badgeBg),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                provider = ImageProvider(R.drawable.ic_widget_music),
-                contentDescription = "Album art",
-                colorFilter = ColorFilter.tint(style.badgeContent),
-                modifier = GlanceModifier.size(size * 0.48f),
-            )
-        }
-    }
-}
+abstract class BaseYaazhWidgetReceiver : AppWidgetProvider() {
 
-class YaazhCompactWidget : GlanceAppWidget() {
-    override val stateDefinition = PreferencesGlanceStateDefinition
-    override val sizeMode: SizeMode = SizeMode.Single
-
-    override fun onCompositionError(
+    override fun onUpdate(
         context: Context,
-        glanceId: GlanceId,
-        appWidgetId: Int,
-        throwable: Throwable,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
     ) {
-        Log.e("YaazhWidget", "Compact widget composition error; pushing fallback layout", throwable)
-        pushFallbackRemoteViews(context, appWidgetId, R.layout.widget_initial_compact)
-    }
-
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val entry = runCatching {
-            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
-        }.getOrNull()
-        val appearance = runCatching {
-            entry?.preferencesRepository()?.appearancePreferences?.first()
-        }.getOrNull() ?: AppearancePreferences()
-        val currentPlayback = runCatching {
-            entry?.playbackController()?.playbackState?.value
-        }.getOrNull()
-
-        val initialArtUri = currentPlayback?.currentSong?.artworkUri.orEmpty()
-        val initialBitmap = loadRoundedArtworkBitmap(context, initialArtUri, sizePx = 112, radiusPx = 22f)
-
-        provideContent {
-            val prefs = currentState<Preferences>()
-            val style = resolveWidgetStyle(prefs, appearance)
-            val title = prefs[WidgetStateKeys.TITLE] ?: currentPlayback?.currentSong?.title ?: "Yaazh Music"
-            val artist = prefs[WidgetStateKeys.ARTIST] ?: currentPlayback?.currentSong?.artist ?: "Tap to open library"
-            val isPlaying = prefs[WidgetStateKeys.IS_PLAYING] ?: currentPlayback?.isPlaying ?: false
-            val artUri = prefs[WidgetStateKeys.ARTWORK_URI] ?: initialArtUri
-
-            val thumbBitmap by produceState<Bitmap?>(initialValue = initialBitmap, key1 = artUri) {
-                value = if (artUri == initialArtUri) {
-                    initialBitmap
-                } else {
-                    loadRoundedArtworkBitmap(context, artUri, sizePx = 112, radiusPx = 22f)
-                }
-            }
-
-            CompactWidgetContent(
-                style = style,
-                title = title,
-                artist = artist,
-                isPlaying = isPlaying,
-                thumbBitmap = thumbBitmap,
-            )
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        val pendingResult = runCatching { goAsync() }.getOrNull()
+        YaazhWidgetUpdater.refreshFromEntryPoint(context) {
+            runCatching { pendingResult?.finish() }
         }
     }
-}
-
-@Composable
-internal fun CompactWidgetContent(
-    style: ResolvedWidgetStyle,
-    title: String,
-    artist: String,
-    isPlaying: Boolean,
-    thumbBitmap: Bitmap?,
-) {
-    Row(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .cornerRadius(style.cornerRadius)
-            .background(style.background)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-            .clickable(actionStartActivity<MainActivity>()),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        WidgetThumbnail(
-            bitmap = thumbBitmap,
-            style = style,
-            size = 46.dp,
-            cornerRadius = 12.dp,
-        )
-        Spacer(modifier = GlanceModifier.width(10.dp))
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                text = title,
-                style = TextStyle(
-                    color = style.titleColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                maxLines = 1,
-            )
-            Text(
-                text = artist,
-                style = TextStyle(
-                    color = style.subtitleColor,
-                    fontSize = 12.sp,
-                ),
-                maxLines = 1,
-            )
-        }
-        Spacer(modifier = GlanceModifier.width(6.dp))
-        if (style.showPrev) {
-            Box(
-                modifier = GlanceModifier
-                    .size(34.dp)
-                    .cornerRadius(17.dp)
-                    .background(style.controlButtonBg)
-                    .clickable(actionRunCallback<WidgetPreviousAction>()),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    provider = ImageProvider(R.drawable.ic_widget_prev),
-                    contentDescription = "Previous",
-                    colorFilter = ColorFilter.tint(style.titleColor),
-                    modifier = GlanceModifier.size(18.dp),
-                )
-            }
-            Spacer(modifier = GlanceModifier.width(6.dp))
-        }
-        Box(
-            modifier = GlanceModifier
-                .size(40.dp)
-                .cornerRadius(20.dp)
-                .background(style.accentBg)
-                .clickable(actionRunCallback<WidgetTogglePlayAction>()),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                provider = ImageProvider(if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play),
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                colorFilter = ColorFilter.tint(style.accentContent),
-                modifier = GlanceModifier.size(22.dp),
-            )
-        }
-        Spacer(modifier = GlanceModifier.width(6.dp))
-        Box(
-            modifier = GlanceModifier
-                .size(34.dp)
-                .cornerRadius(17.dp)
-                .background(style.controlButtonBg)
-                .clickable(actionRunCallback<WidgetNextAction>()),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                provider = ImageProvider(R.drawable.ic_widget_next),
-                contentDescription = "Next",
-                colorFilter = ColorFilter.tint(style.titleColor),
-                modifier = GlanceModifier.size(18.dp),
-            )
-        }
-    }
-}
-
-class YaazhLargeWidget : GlanceAppWidget() {
-    override val stateDefinition = PreferencesGlanceStateDefinition
-    override val sizeMode: SizeMode = SizeMode.Single
-
-    override fun onCompositionError(
-        context: Context,
-        glanceId: GlanceId,
-        appWidgetId: Int,
-        throwable: Throwable,
-    ) {
-        Log.e("YaazhWidget", "Large widget composition error; pushing fallback layout", throwable)
-        pushFallbackRemoteViews(context, appWidgetId, R.layout.widget_initial_large)
-    }
-
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val entry = runCatching {
-            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
-        }.getOrNull()
-        val appearance = runCatching {
-            entry?.preferencesRepository()?.appearancePreferences?.first()
-        }.getOrNull() ?: AppearancePreferences()
-        val currentPlayback = runCatching {
-            entry?.playbackController()?.playbackState?.value
-        }.getOrNull()
-
-        val initialArtUri = currentPlayback?.currentSong?.artworkUri.orEmpty()
-        val initialBitmap = loadRoundedArtworkBitmap(context, initialArtUri, sizePx = 160, radiusPx = 28f)
-
-        provideContent {
-            val prefs = currentState<Preferences>()
-            val style = resolveWidgetStyle(prefs, appearance)
-            val title = prefs[WidgetStateKeys.TITLE] ?: currentPlayback?.currentSong?.title ?: "Yaazh Offline Music"
-            val artist = prefs[WidgetStateKeys.ARTIST] ?: currentPlayback?.currentSong?.artist ?: "Tap to choose music"
-            val album = prefs[WidgetStateKeys.ALBUM] ?: currentPlayback?.currentSong?.album.orEmpty()
-            val badge = prefs[WidgetStateKeys.FORMAT_BADGE]
-                ?: currentPlayback?.currentSong?.audioFormat?.displayName
-                ?: "OFFLINE AUDIO"
-            val isPlaying = prefs[WidgetStateKeys.IS_PLAYING] ?: currentPlayback?.isPlaying ?: false
-            val artUri = prefs[WidgetStateKeys.ARTWORK_URI] ?: initialArtUri
-
-            val artBitmap by produceState<Bitmap?>(initialValue = initialBitmap, key1 = artUri) {
-                value = if (artUri == initialArtUri) {
-                    initialBitmap
-                } else {
-                    loadRoundedArtworkBitmap(context, artUri, sizePx = 160, radiusPx = 28f)
-                }
-            }
-
-            LargeWidgetContent(
-                style = style,
-                title = title,
-                artist = artist,
-                album = album,
-                badge = badge,
-                isPlaying = isPlaying,
-                artBitmap = artBitmap,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun LargeWidgetContent(
-    style: ResolvedWidgetStyle,
-    title: String,
-    artist: String,
-    album: String,
-    badge: String,
-    isPlaying: Boolean,
-    artBitmap: Bitmap?,
-) {
-    Column(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .cornerRadius(style.cornerRadius)
-            .background(style.background)
-            .padding(14.dp)
-            .clickable(actionStartActivity<MainActivity>()),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WidgetThumbnail(
-                bitmap = artBitmap,
-                style = style,
-                size = 76.dp,
-                cornerRadius = 18.dp,
-            )
-            Spacer(modifier = GlanceModifier.width(12.dp))
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                Box(
-                    modifier = GlanceModifier
-                        .cornerRadius(8.dp)
-                        .background(style.badgeBg)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = badge,
-                        style = TextStyle(
-                            color = style.badgeContent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        maxLines = 1,
-                    )
-                }
-                Spacer(modifier = GlanceModifier.height(4.dp))
-                Text(
-                    text = title,
-                    style = TextStyle(
-                        color = style.titleColor,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    maxLines = 1,
-                )
-                Text(
-                    text = if (style.showAlbum && album.isNotBlank()) "$artist • $album" else artist,
-                    style = TextStyle(
-                        color = style.subtitleColor,
-                        fontSize = 13.sp,
-                    ),
-                    maxLines = 1,
-                )
-            }
-        }
-
-        Spacer(modifier = GlanceModifier.height(10.dp))
-
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .cornerRadius(22.dp)
-                .background(style.cardInner)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (style.showPrev) {
-                Box(
-                    modifier = GlanceModifier
-                        .size(40.dp)
-                        .cornerRadius(20.dp)
-                        .background(style.controlButtonBg)
-                        .clickable(actionRunCallback<WidgetPreviousAction>()),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        provider = ImageProvider(R.drawable.ic_widget_prev),
-                        contentDescription = "Previous",
-                        colorFilter = ColorFilter.tint(style.titleColor),
-                        modifier = GlanceModifier.size(22.dp),
-                    )
-                }
-                Spacer(modifier = GlanceModifier.width(14.dp))
-            }
-
-            Row(
-                modifier = GlanceModifier
-                    .defaultWeight()
-                    .height(42.dp)
-                    .cornerRadius(21.dp)
-                    .background(style.accentBg)
-                    .clickable(actionRunCallback<WidgetTogglePlayAction>()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Image(
-                    provider = ImageProvider(if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play),
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    colorFilter = ColorFilter.tint(style.accentContent),
-                    modifier = GlanceModifier.size(22.dp),
-                )
-                Spacer(modifier = GlanceModifier.width(6.dp))
-                Text(
-                    text = if (isPlaying) "Pause" else "Play",
-                    style = TextStyle(
-                        color = style.accentContent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-            }
-
-            Spacer(modifier = GlanceModifier.width(14.dp))
-            Box(
-                modifier = GlanceModifier
-                    .size(40.dp)
-                    .cornerRadius(20.dp)
-                    .background(style.controlButtonBg)
-                    .clickable(actionRunCallback<WidgetNextAction>()),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    provider = ImageProvider(R.drawable.ic_widget_next),
-                    contentDescription = "Next",
-                    colorFilter = ColorFilter.tint(style.titleColor),
-                    modifier = GlanceModifier.size(22.dp),
-                )
-            }
-        }
-    }
-}
-
-private fun pushFallbackRemoteViews(
-    context: Context,
-    appWidgetId: Int,
-    @LayoutRes layoutRes: Int,
-) {
-    runCatching {
-        val rv = RemoteViews(context.packageName, layoutRes)
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            appWidgetId,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        rv.setOnClickPendingIntent(R.id.widget_root, pi)
-        AppWidgetManager.getInstance(context).updateAppWidget(appWidgetId, rv)
-    }
-}
-
-class YaazhCompactWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = YaazhCompactWidget()
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == "com.sureshsoudararajan.yaazh.ACTION_REFRESH_WIDGETS") {
-            refreshFromEntryPoint(context)
+        val action = intent.action ?: return
+        if (action in setOf(
+                WidgetActions.ACTION_REFRESH,
+                WidgetActions.ACTION_TOGGLE_PLAY,
+                WidgetActions.ACTION_NEXT,
+                WidgetActions.ACTION_PREVIOUS,
+            )
+        ) {
+            val pendingResult = runCatching { goAsync() }.getOrNull()
+            YaazhWidgetUpdater.handleBroadcastAction(context, action) {
+                runCatching { pendingResult?.finish() }
+            }
         }
     }
 }
 
-class YaazhLargeWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = YaazhLargeWidget()
+class YaazhCompactWidgetReceiver : BaseYaazhWidgetReceiver()
 
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == "com.sureshsoudararajan.yaazh.ACTION_REFRESH_WIDGETS") {
-            refreshFromEntryPoint(context)
-        }
-    }
-}
-
-private fun refreshFromEntryPoint(context: Context) {
-    YaazhWidgetUpdater.refreshFromEntryPoint(context)
-}
+class YaazhLargeWidgetReceiver : BaseYaazhWidgetReceiver()
 
 object YaazhWidgetUpdater {
     private val updaterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val updateMutex = Mutex()
 
-    fun refreshFromEntryPoint(context: Context) {
+    fun handleBroadcastAction(
+        context: Context,
+        action: String,
+        onComplete: (() -> Unit)? = null,
+    ) {
         updaterScope.launch {
-            runCatching {
+            try {
+                val appCtx = context.applicationContext
+                val entry = EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
+                val controller = entry.playbackController()
+                when (action) {
+                    WidgetActions.ACTION_TOGGLE_PLAY -> controller.togglePlayPause()
+                    WidgetActions.ACTION_NEXT -> controller.skipToNext()
+                    WidgetActions.ACTION_PREVIOUS -> controller.skipToPrevious()
+                }
+                val state = controller.playbackState.value
+                val appearance = entry.preferencesRepository().appearancePreferences.first()
+                updateAllNow(appCtx, state, appearance)
+            } catch (t: Throwable) {
+                Log.e("YaazhWidget", "Broadcast action $action failed", t)
+            } finally {
+                onComplete?.invoke()
+            }
+        }
+    }
+
+    fun refreshFromEntryPoint(
+        context: Context,
+        onComplete: (() -> Unit)? = null,
+    ) {
+        updaterScope.launch {
+            try {
                 val appCtx = context.applicationContext
                 val entry = EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
                 val state = entry.playbackController().playbackState.value
                 val appearance = entry.preferencesRepository().appearancePreferences.first()
                 updateAllNow(appCtx, state, appearance)
+            } catch (t: Throwable) {
+                Log.e("YaazhWidget", "Widget refresh failed", t)
+            } finally {
+                onComplete?.invoke()
             }
         }
     }
@@ -815,50 +386,264 @@ object YaazhWidgetUpdater {
         appearance: AppearancePreferences,
     ) = updateMutex.withLock {
         val appCtx = context.applicationContext
-        val manager = GlanceAppWidgetManager(appCtx)
-        val compactIds = manager.getGlanceIds(YaazhCompactWidget::class.java)
-        val largeIds = manager.getGlanceIds(YaazhLargeWidget::class.java)
+        val manager = AppWidgetManager.getInstance(appCtx)
+        val compactIds = manager.getAppWidgetIds(ComponentName(appCtx, YaazhCompactWidgetReceiver::class.java))
+        val largeIds = manager.getAppWidgetIds(ComponentName(appCtx, YaazhLargeWidgetReceiver::class.java))
         if (compactIds.isEmpty() && largeIds.isEmpty()) return@withLock
 
-        val nonce = System.currentTimeMillis()
-        val accentArg = appearance.customAccentArgb?.toLong() ?: appearance.themePreset.primaryArgb.toLong()
-
-        suspend fun applyState(widget: GlanceAppWidget, ids: List<GlanceId>) {
-            ids.forEach { glanceId ->
-                runCatching {
-                    updateAppWidgetState(appCtx, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-                        prefs.toMutablePreferences().apply {
-                            val song = state.currentSong
-                            if (song != null) {
-                                this[WidgetStateKeys.TITLE] = song.title
-                                this[WidgetStateKeys.ARTIST] = song.artist
-                                this[WidgetStateKeys.ALBUM] = song.album
-                                this[WidgetStateKeys.FORMAT_BADGE] = song.audioFormat.displayName
-                                this[WidgetStateKeys.ARTWORK_URI] = song.artworkUri.orEmpty()
-                            } else {
-                                this[WidgetStateKeys.TITLE] = "Yaazh Music"
-                                this[WidgetStateKeys.ARTIST] = "Tap to play local music"
-                                this[WidgetStateKeys.ALBUM] = ""
-                                this[WidgetStateKeys.FORMAT_BADGE] = "OFFLINE AUDIO"
-                                this[WidgetStateKeys.ARTWORK_URI] = ""
-                            }
-                            this[WidgetStateKeys.IS_PLAYING] = state.isPlaying
-                            this[WidgetStateKeys.THEME_STYLE] = appearance.widgetThemeStyle.name
-                            this[WidgetStateKeys.SHOW_ALBUM] = appearance.widgetShowAlbum
-                            this[WidgetStateKeys.SHOW_PREV] = appearance.widgetShowPreviousButton
-                            this[WidgetStateKeys.CORNER_RADIUS_DP] = appearance.widgetCornerRadiusDp
-                            this[WidgetStateKeys.TRANSPARENCY_PERCENT] = appearance.widgetTransparencyPercent
-                            this[WidgetStateKeys.ACCENT_ARGB] = accentArg
-                            this[WidgetStateKeys.THEME_MODE] = appearance.themeMode.name
-                            this[WidgetStateKeys.REFRESH_NONCE] = nonce
-                        }
-                    }
-                    widget.update(appCtx, glanceId)
-                }
-            }
+        val artworkUri = state.currentSong?.artworkUri
+        val thumbCompact = loadRoundedArtworkBitmap(appCtx, artworkUri, sizePx = 96, radiusPx = 22f)
+        val thumbLarge = if (largeIds.isNotEmpty()) {
+            loadRoundedArtworkBitmap(appCtx, artworkUri, sizePx = 144, radiusPx = 30f)
+        } else {
+            null
         }
 
-        applyState(YaazhCompactWidget(), compactIds)
-        applyState(YaazhLargeWidget(), largeIds)
+        if (compactIds.isNotEmpty()) {
+            val compactRv = buildCompactRemoteViews(appCtx, state, appearance, thumbCompact)
+            compactIds.forEach { id ->
+                runCatching { manager.updateAppWidget(id, compactRv) }
+            }
+        }
+        if (largeIds.isNotEmpty()) {
+            val largeRv = buildLargeRemoteViews(appCtx, state, appearance, thumbLarge)
+            largeIds.forEach { id ->
+                runCatching { manager.updateAppWidget(id, largeRv) }
+            }
+        }
+    }
+
+    internal fun buildCompactRemoteViews(
+        context: Context,
+        state: PlaybackState,
+        appearance: AppearancePreferences,
+        artBitmap: Bitmap?,
+    ): RemoteViews {
+        val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val style = resolveWidgetColors(appearance, isNight)
+        val song = state.currentSong
+
+        val rv = RemoteViews(context.packageName, R.layout.widget_live_compact)
+        rv.setImageViewBitmap(
+            R.id.widget_bg,
+            renderRoundedRectBitmap(280, 76, style.surfaceArgb, style.cornerRadiusPx),
+        )
+
+        val thumb = artBitmap ?: renderRoundedIconBitmap(
+            context = context,
+            sizePx = 96,
+            cornerRadiusPx = 22f,
+            bgArgb = style.badgeBgArgb,
+            iconRes = R.drawable.ic_widget_music,
+            iconTintArgb = style.badgeContentArgb,
+            iconPaddingPx = 22,
+        )
+        rv.setImageViewBitmap(R.id.widget_thumb, thumb)
+
+        rv.setTextViewText(R.id.widget_title, song?.title ?: "Yaazh Music")
+        rv.setTextColor(R.id.widget_title, style.titleArgb)
+        rv.setTextViewText(R.id.widget_subtitle, song?.artist ?: "Tap to open library")
+        rv.setTextColor(R.id.widget_subtitle, style.subtitleArgb)
+
+        rv.setViewVisibility(R.id.widget_btn_prev, if (style.showPrev) View.VISIBLE else View.GONE)
+        if (style.showPrev) {
+            rv.setImageViewBitmap(
+                R.id.widget_btn_prev,
+                renderRoundedIconBitmap(
+                    context = context,
+                    sizePx = 68,
+                    cornerRadiusPx = 34f,
+                    bgArgb = style.controlBtnArgb,
+                    iconRes = R.drawable.ic_widget_prev,
+                    iconTintArgb = style.titleArgb,
+                    iconPaddingPx = 16,
+                ),
+            )
+            rv.setOnClickPendingIntent(
+                R.id.widget_btn_prev,
+                broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_PREVIOUS, 101),
+            )
+        }
+
+        rv.setImageViewBitmap(
+            R.id.widget_btn_play,
+            renderRoundedIconBitmap(
+                context = context,
+                sizePx = 80,
+                cornerRadiusPx = 40f,
+                bgArgb = style.accentArgb,
+                iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+                iconTintArgb = style.accentContentArgb,
+                iconPaddingPx = 18,
+            ),
+        )
+        rv.setOnClickPendingIntent(
+            R.id.widget_btn_play,
+            broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_TOGGLE_PLAY, 102),
+        )
+
+        rv.setImageViewBitmap(
+            R.id.widget_btn_next,
+            renderRoundedIconBitmap(
+                context = context,
+                sizePx = 68,
+                cornerRadiusPx = 34f,
+                bgArgb = style.controlBtnArgb,
+                iconRes = R.drawable.ic_widget_next,
+                iconTintArgb = style.titleArgb,
+                iconPaddingPx = 16,
+            ),
+        )
+        rv.setOnClickPendingIntent(
+            R.id.widget_btn_next,
+            broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_NEXT, 103),
+        )
+
+        rv.setOnClickPendingIntent(R.id.widget_root, launchAppIntent(context, 100))
+        return rv
+    }
+
+    internal fun buildLargeRemoteViews(
+        context: Context,
+        state: PlaybackState,
+        appearance: AppearancePreferences,
+        artBitmap: Bitmap?,
+    ): RemoteViews {
+        val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val style = resolveWidgetColors(appearance, isNight)
+        val song = state.currentSong
+
+        val rv = RemoteViews(context.packageName, R.layout.widget_live_large)
+        rv.setImageViewBitmap(
+            R.id.widget_bg,
+            renderRoundedRectBitmap(280, 150, style.surfaceArgb, style.cornerRadiusPx),
+        )
+
+        val thumb = artBitmap ?: renderRoundedIconBitmap(
+            context = context,
+            sizePx = 144,
+            cornerRadiusPx = 32f,
+            bgArgb = style.badgeBgArgb,
+            iconRes = R.drawable.ic_widget_music,
+            iconTintArgb = style.badgeContentArgb,
+            iconPaddingPx = 34,
+        )
+        rv.setImageViewBitmap(R.id.widget_thumb, thumb)
+
+        rv.setImageViewBitmap(
+            R.id.widget_badge_bg,
+            renderRoundedRectBitmap(96, 28, style.badgeBgArgb, 10f),
+        )
+        rv.setTextViewText(R.id.widget_badge, song?.audioFormat?.displayName ?: "OFFLINE AUDIO")
+        rv.setTextColor(R.id.widget_badge, style.badgeContentArgb)
+
+        rv.setTextViewText(R.id.widget_title, song?.title ?: "Yaazh Offline Music")
+        rv.setTextColor(R.id.widget_title, style.titleArgb)
+
+        val subText = if (song == null) {
+            "Tap to choose music"
+        } else if (style.showAlbum && song.album.isNotBlank()) {
+            "${song.artist} • ${song.album}"
+        } else {
+            song.artist
+        }
+        rv.setTextViewText(R.id.widget_subtitle, subText)
+        rv.setTextColor(R.id.widget_subtitle, style.subtitleArgb)
+
+        rv.setImageViewBitmap(
+            R.id.widget_inner_bg,
+            renderRoundedRectBitmap(240, 56, style.innerArgb, 22f),
+        )
+
+        rv.setViewVisibility(R.id.widget_btn_prev, if (style.showPrev) View.VISIBLE else View.GONE)
+        if (style.showPrev) {
+            rv.setImageViewBitmap(
+                R.id.widget_btn_prev,
+                renderRoundedIconBitmap(
+                    context = context,
+                    sizePx = 80,
+                    cornerRadiusPx = 40f,
+                    bgArgb = style.controlBtnArgb,
+                    iconRes = R.drawable.ic_widget_prev,
+                    iconTintArgb = style.titleArgb,
+                    iconPaddingPx = 18,
+                ),
+            )
+            rv.setOnClickPendingIntent(
+                R.id.widget_btn_prev,
+                broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_PREVIOUS, 201),
+            )
+        }
+
+        rv.setImageViewBitmap(
+            R.id.widget_play_pill_bg,
+            renderRoundedRectBitmap(140, 48, style.accentArgb, 24f),
+        )
+        rv.setImageViewBitmap(
+            R.id.widget_play_icon,
+            renderTintedVectorBitmap(
+                context = context,
+                sizePx = 44,
+                iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+                iconTintArgb = style.accentContentArgb,
+            ),
+        )
+        rv.setTextViewText(R.id.widget_play_label, if (state.isPlaying) "Pause" else "Play")
+        rv.setTextColor(R.id.widget_play_label, style.accentContentArgb)
+        rv.setOnClickPendingIntent(
+            R.id.widget_btn_play,
+            broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_TOGGLE_PLAY, 202),
+        )
+
+        rv.setImageViewBitmap(
+            R.id.widget_btn_next,
+            renderRoundedIconBitmap(
+                context = context,
+                sizePx = 80,
+                cornerRadiusPx = 40f,
+                bgArgb = style.controlBtnArgb,
+                iconRes = R.drawable.ic_widget_next,
+                iconTintArgb = style.titleArgb,
+                iconPaddingPx = 18,
+            ),
+        )
+        rv.setOnClickPendingIntent(
+            R.id.widget_btn_next,
+            broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_NEXT, 203),
+        )
+
+        rv.setOnClickPendingIntent(R.id.widget_root, launchAppIntent(context, 200))
+        return rv
+    }
+
+    private fun launchAppIntent(context: Context, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun broadcastIntent(
+        context: Context,
+        receiverClass: Class<*>,
+        action: String,
+        requestCode: Int,
+    ): PendingIntent {
+        val intent = Intent(context, receiverClass).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 }

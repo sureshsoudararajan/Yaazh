@@ -3,19 +3,18 @@ package com.sureshsoudararajan.yaazh.widget
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.RemoteViews
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
-import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.mutablePreferencesOf
-import androidx.glance.appwidget.ExperimentalGlanceRemoteViewsApi
-import androidx.glance.appwidget.GlanceRemoteViews
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.sureshsoudararajan.yaazh.R
 import com.sureshsoudararajan.yaazh.core.model.AppearancePreferences
+import com.sureshsoudararajan.yaazh.core.model.AudioFormat
+import com.sureshsoudararajan.yaazh.core.model.PlaybackState
+import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.model.WidgetThemeStyle
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -61,59 +60,52 @@ class YaazhWidgetTest {
         }
     }
 
-    @OptIn(ExperimentalGlanceRemoteViewsApi::class)
     @Test
-    fun `compact and large Glance widgets compose and inflate RemoteViews without error`() = runTest {
+    fun `live compact and large RemoteViews reflect playback state, transparency, and styles`() {
         val context: Context = ApplicationProvider.getApplicationContext()
-        val remoteViews = GlanceRemoteViews()
-        val bitmap = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888)
+        val art = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val playingState = PlaybackState(
+            currentSong = Song(
+                id = 10L,
+                title = "Mannavane Mannavane",
+                artist = "S. P. Balasubrahmanyam",
+                album = "Thalapathi",
+                durationMs = 240_000L,
+                contentUri = "content://media/10",
+                audioFormat = AudioFormat.FLAC,
+            ),
+            isPlaying = true,
+        )
 
-        for (themeStyle in WidgetThemeStyle.entries) {
-            val prefs = mutablePreferencesOf(
-                WidgetStateKeys.THEME_STYLE to themeStyle.name,
-                WidgetStateKeys.TRANSPARENCY_PERCENT to 50,
-                WidgetStateKeys.CORNER_RADIUS_DP to 20,
+        for (style in WidgetThemeStyle.entries) {
+            val appearance = AppearancePreferences(
+                widgetThemeStyle = style,
+                widgetTransparencyPercent = 45,
+                widgetCornerRadiusDp = 24,
+                widgetShowAlbum = true,
+                widgetShowPreviousButton = true,
             )
-            val style = resolveWidgetStyle(prefs, AppearancePreferences(widgetThemeStyle = themeStyle))
 
-            val compactResult = remoteViews.compose(
-                context = context,
-                size = DpSize(300.dp, 64.dp),
-            ) {
-                CompactWidgetContent(
-                    style = style,
-                    title = "Mannavane Mannavane",
-                    artist = "S. P. Balasubrahmanyam",
-                    isPlaying = true,
-                    thumbBitmap = bitmap,
-                )
-            }
-            val compactView = compactResult.remoteViews.apply(context, FrameLayout(context))
-            assertNotNull(compactView)
+            val compactRv = YaazhWidgetUpdater.buildCompactRemoteViews(context, playingState, appearance, art)
+            val compactView = compactRv.apply(context, FrameLayout(context))
+            assertEquals("Mannavane Mannavane", compactView.findViewById<TextView>(R.id.widget_title).text.toString())
+            assertEquals("S. P. Balasubrahmanyam", compactView.findViewById<TextView>(R.id.widget_subtitle).text.toString())
+            assertEquals(View.VISIBLE, compactView.findViewById<ImageView>(R.id.widget_btn_prev).visibility)
 
-            val largeResult = remoteViews.compose(
-                context = context,
-                size = DpSize(300.dp, 150.dp),
-            ) {
-                LargeWidgetContent(
-                    style = style,
-                    title = "Mannavane Mannavane",
-                    artist = "S. P. Balasubrahmanyam",
-                    album = "Thalapathi",
-                    badge = "FLAC",
-                    isPlaying = false,
-                    artBitmap = null,
-                )
-            }
-            val largeView = largeResult.remoteViews.apply(context, FrameLayout(context))
-            assertNotNull(largeView)
+            val largeRv = YaazhWidgetUpdater.buildLargeRemoteViews(context, playingState, appearance, null)
+            val largeView = largeRv.apply(context, FrameLayout(context))
+            assertEquals("FLAC", largeView.findViewById<TextView>(R.id.widget_badge).text.toString())
+            assertEquals("Mannavane Mannavane", largeView.findViewById<TextView>(R.id.widget_title).text.toString())
+            assertEquals("S. P. Balasubrahmanyam • Thalapathi", largeView.findViewById<TextView>(R.id.widget_subtitle).text.toString())
+            assertEquals("Pause", largeView.findViewById<TextView>(R.id.widget_play_label).text.toString())
         }
 
-        // Verify empty-prefs default path also inflates without crash
-        val defaultStyle = resolveWidgetStyle(emptyPreferences(), AppearancePreferences())
-        val fallbackCompact = remoteViews.compose(context, DpSize(280.dp, 60.dp)) {
-            CompactWidgetContent(defaultStyle, "Yaazh Music", "Tap to open library", false, null)
-        }
-        assertNotNull(fallbackCompact.remoteViews.apply(context, FrameLayout(context)))
+        // Verify empty / idle state and hidden previous button
+        val hiddenPrevAppearance = AppearancePreferences(widgetShowPreviousButton = false, widgetTransparencyPercent = 100)
+        val idleLarge = YaazhWidgetUpdater.buildLargeRemoteViews(context, PlaybackState(), hiddenPrevAppearance, null)
+        val idleView = idleLarge.apply(context, FrameLayout(context))
+        assertEquals("Yaazh Offline Music", idleView.findViewById<TextView>(R.id.widget_title).text.toString())
+        assertEquals(View.GONE, idleView.findViewById<ImageView>(R.id.widget_btn_prev).visibility)
+        assertEquals("Play", idleView.findViewById<TextView>(R.id.widget_play_label).text.toString())
     }
 }

@@ -10,7 +10,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -46,13 +45,13 @@ class YaazhApplication : Application() {
         }
         @OptIn(FlowPreview::class)
         appScope.launch {
-            // Yield past cold-start first frame before binding DataStore -> Glance widget updates
-            delay(400L)
             combine(
                 playbackRepository.playbackState.distinctUntilChanged { old, new ->
                     old.currentSong?.id == new.currentSong?.id &&
                         old.currentSong?.title == new.currentSong?.title &&
                         old.currentSong?.artist == new.currentSong?.artist &&
+                        old.currentSong?.album == new.currentSong?.album &&
+                        old.currentSong?.audioFormat == new.currentSong?.audioFormat &&
                         old.currentSong?.artworkUri == new.currentSong?.artworkUri &&
                         old.isPlaying == new.isPlaying
                 },
@@ -69,7 +68,7 @@ class YaazhApplication : Application() {
             ) { state, appearance ->
                 state to appearance
             }
-                .debounce(100L)
+                .debounce(60L)
                 .collect { (state, appearance) ->
                 runCatching {
                     YaazhWidgetUpdater.updateAllNow(this@YaazhApplication, state, appearance)
