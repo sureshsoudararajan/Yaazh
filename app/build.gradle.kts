@@ -72,6 +72,15 @@ android {
         buildConfig = true
     }
 
+    splits {
+        abi {
+            isEnable = project.findProperty("enableAbiSplits")?.toString()?.toBoolean() == true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

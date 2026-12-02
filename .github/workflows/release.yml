@@ -60,32 +60,62 @@ jobs:
             echo "RELEASE_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Warning: RELEASE_KEYSTORE_BASE64 secret is empty; release APK will be unsigned."
+            echo "Warning: RELEASE_KEYSTORE_BASE64 secret is empty; release APKs will be unsigned."
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Verify Tests, Lint, and Build Signed Release & Debug APKs
+      - name: Verify Tests, Lint, and Build ABI Split + Universal Release & Debug APKs
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug assembleDebug assembleRelease --no-daemon
+        run: ./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug assembleDebug assembleRelease -PenableAbiSplits=true --no-daemon
 
-      - name: Verify Signed Release APK
+      - name: Verify Signed Release APKs
         if: steps.decode-keystore.outputs.signed == 'true'
         run: |
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
-          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-release.apk
+          for apk in app/build/outputs/apk/release/*.apk; do
+            echo "Verifying signature for $apk"
+            "$APKSIGNER" verify --verbose "$apk"
+          done
 
       - name: Clean Up Temporary Keystore
         if: always()
         run: rm -f "${{ runner.temp }}/yaazh-release.jks"
 
+      - name: Package Release Assets and Generate SHA-256 Checksums
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME:-v1.0.0}"
+          ASSETS_DIR="${{ runner.temp }}/release-assets"
+          rm -rf "$ASSETS_DIR"
+          mkdir -p "$ASSETS_DIR"
+
+          for apk in app/build/outputs/apk/release/*.apk; do
+            base="$(basename "$apk")"
+            suffix="${base#app-}"
+            cp -f "$apk" "$ASSETS_DIR/Yaazh-${TAG_NAME}-${suffix}"
+          done
+
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            base="$(basename "$apk")"
+            suffix="${base#app-}"
+            cp -f "$apk" "$ASSETS_DIR/Yaazh-${TAG_NAME}-${suffix}"
+          done
+
+          if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
+            cp -f app/build/outputs/mapping/release/mapping.txt "$ASSETS_DIR/Yaazh-${TAG_NAME}-mapping.txt"
+          fi
+
+          (
+            cd "$ASSETS_DIR"
+            sha256sum *.apk *.txt | sort -k2 > "Yaazh-${TAG_NAME}-SHA256SUMS.txt"
+            cat "Yaazh-${TAG_NAME}-SHA256SUMS.txt"
+          )
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/mapping/release/mapping.txt
+            ${{ runner.temp }}/release-assets/*
           generate_release_notes: true

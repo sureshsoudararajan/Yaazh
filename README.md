@@ -53,7 +53,7 @@ Documentation:
    ```
 
 ## Signed GitHub Releases
-Tagging `v*` (e.g., `v1.0.0`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies tests & lint, signs the R8-minified release APK using the repository's 4 signing secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`), and publishes the APK & mapping artifacts to GitHub Releases.
+Tagging `v*` (e.g., `v1.0.0`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies tests & lint, signs R8-minified per-architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and universal APKs using the repository's 4 signing secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`), and publishes release APKs, debug APKs, R8 mapping, and `SHA256SUMS.txt` to GitHub Releases.
 
 ## License
 Licensed under **GNU GPL-3.0-or-later**. See [LICENSE](LICENSE) and [docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md).
