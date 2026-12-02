@@ -69,6 +69,7 @@ class YaazhPreferencesDataSource @Inject constructor(
         val WIDGET_SHOW_ALBUM = booleanPreferencesKey("widget_show_album")
         val WIDGET_SHOW_PREV = booleanPreferencesKey("widget_show_prev")
         val WIDGET_CORNER_RADIUS = intPreferencesKey("widget_corner_radius")
+        val WIDGET_TRANSPARENCY = intPreferencesKey("widget_transparency")
         val MINI_PLAYER_COMPACT = booleanPreferencesKey("mini_player_compact")
         val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
         val BLUR_EFFECTS_ENABLED = booleanPreferencesKey("blur_effects_enabled")
@@ -133,6 +134,7 @@ class YaazhPreferencesDataSource @Inject constructor(
             widgetShowAlbum = prefs[Keys.WIDGET_SHOW_ALBUM] ?: true,
             widgetShowPreviousButton = prefs[Keys.WIDGET_SHOW_PREV] ?: true,
             widgetCornerRadiusDp = (prefs[Keys.WIDGET_CORNER_RADIUS] ?: 20).coerceIn(4, 28),
+            widgetTransparencyPercent = (prefs[Keys.WIDGET_TRANSPARENCY] ?: 1).coerceIn(1, 100),
             miniPlayerCompact = prefs[Keys.MINI_PLAYER_COMPACT] ?: false,
             animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
             blurEffectsEnabled = prefs[Keys.BLUR_EFFECTS_ENABLED] ?: true,
@@ -193,6 +195,7 @@ class YaazhPreferencesDataSource @Inject constructor(
                 widgetShowAlbum = prefs[Keys.WIDGET_SHOW_ALBUM] ?: true,
                 widgetShowPreviousButton = prefs[Keys.WIDGET_SHOW_PREV] ?: true,
                 widgetCornerRadiusDp = (prefs[Keys.WIDGET_CORNER_RADIUS] ?: 20).coerceIn(4, 28),
+                widgetTransparencyPercent = (prefs[Keys.WIDGET_TRANSPARENCY] ?: 1).coerceIn(1, 100),
                 miniPlayerCompact = prefs[Keys.MINI_PLAYER_COMPACT] ?: false,
                 animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
                 blurEffectsEnabled = prefs[Keys.BLUR_EFFECTS_ENABLED] ?: true,
@@ -231,6 +234,7 @@ class YaazhPreferencesDataSource @Inject constructor(
             prefs[Keys.WIDGET_SHOW_ALBUM] = updated.widgetShowAlbum
             prefs[Keys.WIDGET_SHOW_PREV] = updated.widgetShowPreviousButton
             prefs[Keys.WIDGET_CORNER_RADIUS] = updated.widgetCornerRadiusDp.coerceIn(4, 28)
+            prefs[Keys.WIDGET_TRANSPARENCY] = updated.widgetTransparencyPercent.coerceIn(1, 100)
             prefs[Keys.MINI_PLAYER_COMPACT] = updated.miniPlayerCompact
             prefs[Keys.ANIMATIONS_ENABLED] = updated.animationsEnabled
             prefs[Keys.BLUR_EFFECTS_ENABLED] = updated.blurEffectsEnabled

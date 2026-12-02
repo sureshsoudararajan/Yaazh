@@ -14,5 +14,6 @@ class ThemeModelsTest {
         assertEquals(ArtworkPlayerStyle.VINYL_ROTATING, defaults.artworkPlayerStyle)
         assertEquals(ProgressBarStyle.WAVY_SQUIGGLE, defaults.progressBarStyle)
         assertEquals(WidgetThemeStyle.THEME_MATCH, defaults.widgetThemeStyle)
+        assertEquals(1, defaults.widgetTransparencyPercent)
     }
 }

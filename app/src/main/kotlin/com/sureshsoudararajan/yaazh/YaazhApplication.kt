@@ -40,6 +40,7 @@ class YaazhApplication : Application() {
                         old.widgetShowAlbum == new.widgetShowAlbum &&
                         old.widgetShowPreviousButton == new.widgetShowPreviousButton &&
                         old.widgetCornerRadiusDp == new.widgetCornerRadiusDp &&
+                        old.widgetTransparencyPercent == new.widgetTransparencyPercent &&
                         old.themePreset == new.themePreset &&
                         old.themeMode == new.themeMode &&
                         old.customAccentArgb == new.customAccentArgb

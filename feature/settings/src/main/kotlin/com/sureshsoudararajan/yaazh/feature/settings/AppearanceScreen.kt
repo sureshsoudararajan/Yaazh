@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import kotlin.math.roundToInt
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -371,6 +372,20 @@ fun AppearanceRoute(
                             onValueChange = { viewModel.setWidgetCornerRadiusDp(it.toInt()) },
                             valueRange = 0f..32f,
                             steps = 7,
+                        )
+                        Text(
+                            text = "Widget Transparency: ${appearance.widgetTransparencyPercent}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = "1% solid background • 100% fully transparent",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Slider(
+                            value = appearance.widgetTransparencyPercent.toFloat(),
+                            onValueChange = { viewModel.setWidgetTransparencyPercent(it.roundToInt()) },
+                            valueRange = 1f..100f,
                         )
                         OutlinedButton(
                             onClick = viewModel::refreshWidgets,

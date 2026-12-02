@@ -227,6 +227,13 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setWidgetTransparencyPercent(percent: Int) {
+        viewModelScope.launch {
+            preferencesRepository.updateAppearance { it.copy(widgetTransparencyPercent = percent.coerceIn(1, 100)) }
+            broadcastWidgetRefresh()
+        }
+    }
+
     fun refreshWidgets() {
         broadcastWidgetRefresh()
         statusMessageFlow.value = "Home widgets refreshed"

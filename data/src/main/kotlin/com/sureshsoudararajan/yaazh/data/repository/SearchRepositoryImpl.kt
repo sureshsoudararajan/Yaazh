@@ -13,6 +13,7 @@ import com.sureshsoudararajan.yaazh.domain.repository.SearchResults
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -94,7 +95,7 @@ class SearchRepositoryImpl @Inject constructor(
                 artists = artists,
                 playlists = playlists,
             )
-        }
+        }.flowOn(dispatchers.default)
     }
 
     override fun observeRecentSearches(): Flow<List<String>> =

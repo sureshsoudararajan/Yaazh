@@ -89,6 +89,7 @@ object WidgetStateKeys {
     val SHOW_ALBUM = booleanPreferencesKey("widget_show_album")
     val SHOW_PREV = booleanPreferencesKey("widget_show_prev")
     val CORNER_RADIUS_DP = intPreferencesKey("widget_corner_radius")
+    val TRANSPARENCY_PERCENT = intPreferencesKey("widget_transparency")
     val ACCENT_ARGB = longPreferencesKey("widget_accent_argb")
     val THEME_MODE = stringPreferencesKey("widget_theme_mode")
     val REFRESH_NONCE = longPreferencesKey("widget_refresh_nonce")
@@ -151,6 +152,10 @@ private fun resolveWidgetStyle(
     val showPrev = prefs[WidgetStateKeys.SHOW_PREV] ?: fallbackAppearance.widgetShowPreviousButton
     val cornerDp = (prefs[WidgetStateKeys.CORNER_RADIUS_DP] ?: fallbackAppearance.widgetCornerRadiusDp)
         .coerceIn(0, 32).dp
+    val transparencyPercent = (prefs[WidgetStateKeys.TRANSPARENCY_PERCENT] ?: fallbackAppearance.widgetTransparencyPercent)
+        .coerceIn(1, 100)
+    // Scale existing theme surface alpha smoothly: 1% transparency keeps solid feel; 100% makes container transparent
+    val opacityScale = if (transparencyPercent <= 1) 1f else (100 - transparencyPercent) / 99f
     val accentInt = (prefs[WidgetStateKeys.ACCENT_ARGB]
         ?: fallbackAppearance.customAccentArgb?.toLong()
         ?: fallbackAppearance.themePreset.primaryArgb.toLong()).toInt()
@@ -239,9 +244,18 @@ private fun resolveWidgetStyle(
     }
 
     return ResolvedWidgetStyle(
-        background = dayNightColorProvider(day = daySurface, night = nightSurface),
-        cardInner = dayNightColorProvider(day = dayInner, night = nightInner),
-        controlButtonBg = dayNightColorProvider(day = dayCtrl, night = nightCtrl),
+        background = dayNightColorProvider(
+            day = daySurface.copy(alpha = (daySurface.alpha * opacityScale).coerceIn(0f, 1f)),
+            night = nightSurface.copy(alpha = (nightSurface.alpha * opacityScale).coerceIn(0f, 1f)),
+        ),
+        cardInner = dayNightColorProvider(
+            day = dayInner.copy(alpha = (dayInner.alpha * opacityScale).coerceIn(0f, 1f)),
+            night = nightInner.copy(alpha = (nightInner.alpha * opacityScale).coerceIn(0f, 1f)),
+        ),
+        controlButtonBg = dayNightColorProvider(
+            day = dayCtrl.copy(alpha = (dayCtrl.alpha * (0.35f + 0.65f * opacityScale)).coerceIn(0f, 1f)),
+            night = nightCtrl.copy(alpha = (nightCtrl.alpha * (0.35f + 0.65f * opacityScale)).coerceIn(0f, 1f)),
+        ),
         titleColor = dayNightColorProvider(day = dayTitle, night = nightTitle),
         subtitleColor = dayNightColorProvider(day = daySub, night = nightSub),
         accentBg = dayNightColorProvider(day = accent, night = accent),
@@ -704,6 +718,7 @@ object YaazhWidgetUpdater {
                         this[WidgetStateKeys.SHOW_ALBUM] = appearance.widgetShowAlbum
                         this[WidgetStateKeys.SHOW_PREV] = appearance.widgetShowPreviousButton
                         this[WidgetStateKeys.CORNER_RADIUS_DP] = appearance.widgetCornerRadiusDp
+                        this[WidgetStateKeys.TRANSPARENCY_PERCENT] = appearance.widgetTransparencyPercent
                         this[WidgetStateKeys.ACCENT_ARGB] = accentArg
                         this[WidgetStateKeys.THEME_MODE] = appearance.themeMode.name
                         this[WidgetStateKeys.REFRESH_NONCE] = nonce

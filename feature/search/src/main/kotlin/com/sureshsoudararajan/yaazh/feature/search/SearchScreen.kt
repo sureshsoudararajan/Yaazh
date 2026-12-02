@@ -34,9 +34,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -53,6 +58,10 @@ fun SearchRoute(
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // Keep TextFieldValue synchronously in Compose UI state so fast typing never races async StateFlow updates.
+    var localQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(state.query, TextRange(state.query.length)))
+    }
 
     Scaffold(
         modifier = modifier,
@@ -75,8 +84,11 @@ fun SearchRoute(
                 .padding(innerPadding),
         ) {
             OutlinedTextField(
-                value = state.query,
-                onValueChange = viewModel::setQuery,
+                value = localQuery,
+                onValueChange = { updated ->
+                    localQuery = updated
+                    viewModel.setQuery(updated.text)
+                },
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -84,18 +96,23 @@ fun SearchRoute(
                 placeholder = { Text("Songs, artists, albums, genres, filenames") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
                 trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setQuery("") }) {
+                    if (localQuery.text.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                localQuery = TextFieldValue("")
+                                viewModel.setQuery("")
+                            },
+                        ) {
                             Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
                         }
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { viewModel.submitQuery(state.query) }),
+                keyboardActions = KeyboardActions(onSearch = { viewModel.submitQuery(localQuery.text) }),
                 singleLine = true,
             )
 
-            if (state.query.isBlank()) {
+            if (localQuery.text.isBlank()) {
                 if (state.recentSearches.isEmpty()) {
                     EmptyStateCard(
                         icon = Icons.Rounded.Search,
@@ -116,7 +133,10 @@ fun SearchRoute(
                     LazyColumn {
                         items(state.recentSearches, key = { it }) { item ->
                             ListItem(
-                                modifier = Modifier.clickable { viewModel.submitQuery(item) },
+                                modifier = Modifier.clickable {
+                                    localQuery = TextFieldValue(item, TextRange(item.length))
+                                    viewModel.submitQuery(item)
+                                },
                                 leadingContent = { Icon(Icons.Rounded.History, contentDescription = null) },
                                 headlineContent = { Text(item) },
                                 trailingContent = {

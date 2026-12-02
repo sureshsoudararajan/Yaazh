@@ -128,6 +128,7 @@ data class AppearancePreferences(
     val widgetShowAlbum: Boolean = true,
     val widgetShowPreviousButton: Boolean = true,
     val widgetCornerRadiusDp: Int = 20,
+    val widgetTransparencyPercent: Int = 1,
     val miniPlayerCompact: Boolean = false,
     val animationsEnabled: Boolean = true,
     val blurEffectsEnabled: Boolean = true,
