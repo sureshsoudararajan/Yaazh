@@ -12,6 +12,11 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -55,6 +60,9 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.sureshsoudararajan.yaazh.ACTION_REFRESH_WIDGETS" />
+                <action android:name="com.sureshsoudararajan.yaazh.ACTION_WIDGET_TOGGLE_PLAY" />
+                <action android:name="com.sureshsoudararajan.yaazh.ACTION_WIDGET_NEXT" />
+                <action android:name="com.sureshsoudararajan.yaazh.ACTION_WIDGET_PREVIOUS" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -68,6 +76,9 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.sureshsoudararajan.yaazh.ACTION_REFRESH_WIDGETS" />
+                <action android:name="com.sureshsoudararajan.yaazh.ACTION_WIDGET_TOGGLE_PLAY" />
+                <action android:name="com.sureshsoudararajan.yaazh.ACTION_WIDGET_NEXT" />
+                <action android:name="com.sureshsoudararajan.yaazh.ACTION_WIDGET_PREVIOUS" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

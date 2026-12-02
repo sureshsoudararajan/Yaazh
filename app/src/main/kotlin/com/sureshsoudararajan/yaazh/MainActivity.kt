@@ -72,6 +72,10 @@ class MainActivity : ComponentActivity() {
                     } else {
                         add(Manifest.permission.READ_EXTERNAL_STORAGE)
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        add(Manifest.permission.BLUETOOTH_CONNECT)
+                        add(Manifest.permission.BLUETOOTH_SCAN)
+                    }
                 }
             }
 
@@ -179,6 +183,12 @@ class MainActivity : ComponentActivity() {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         Text(
                                             text = "• Notifications: Show playback controls in the notification shade and lock screen.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        Text(
+                                            text = "• Nearby Devices: Find and connect to Bluetooth headsets and speakers.",
                                             style = MaterialTheme.typography.bodySmall,
                                         )
                                     }
