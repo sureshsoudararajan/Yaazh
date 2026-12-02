@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Reproducible LGPL-2.1+ audio-only FFmpeg cross-compilation script for Android.
+# Usage: ./scripts/build_ffmpeg_android.sh [ffmpeg_version]
+
+FFMPEG_VERSION="${1:-7.1.1}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+THIRD_PARTY_DIR="${ROOT_DIR}/third_party/ffmpeg"
+SRC_DIR="${THIRD_PARTY_DIR}/src/ffmpeg-${FFMPEG_VERSION}"
+OUT_DIR="${ROOT_DIR}/core/audio/src/main/ffmpeg"
+
+ANDROID_SDK="${ANDROID_HOME:-/home/ubuntu/android-sdk}"
+NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "${ANDROID_SDK}/ndk/"* | sort -V | tail -n 1)}"
+HOST_OS="linux-x86_64"
+TOOLCHAIN="${NDK_DIR}/toolchains/llvm/prebuilt/${HOST_OS}"
+API_LEVEL=26
+
+MAKE_BIN="${NDK_DIR}/prebuilt/${HOST_OS}/bin/make"
+if [ ! -x "${MAKE_BIN}" ]; then
+    MAKE_BIN="$(command -v make)"
+fi
+
+mkdir -p "${THIRD_PARTY_DIR}/src" "${OUT_DIR}"
+
+if [ ! -d "${SRC_DIR}" ]; then
+    TARBALL="${THIRD_PARTY_DIR}/src/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+    echo "Downloading FFmpeg ${FFMPEG_VERSION}..."
+    curl -fsSL "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -o "${TARBALL}"
+    tar -xf "${TARBALL}" -C "${THIRD_PARTY_DIR}/src"
+fi
+
+COMMON_FLAGS=(
+    --disable-everything
+    --disable-programs
+    --disable-doc
+    --disable-htmlpages
+    --disable-manpages
+    --disable-podpages
+    --disable-txtpages
+    --disable-avdevice
+    --disable-avfilter
+    --disable-swscale
+    --disable-postproc
+    --disable-network
+    --disable-symver
+    --disable-static
+    --enable-shared
+    --enable-pic
+    --enable-small
+    --enable-avcodec
+    --enable-avformat
+    --enable-avutil
+    --enable-swresample
+    --enable-protocol=file
+    --enable-demuxer=mp3,aac,mov,wav,flac,ogg,asf,aiff,amr,ape,wv,tta,ac3,eac3,dts,dsf,iff,matroska,caf
+    --enable-parser=mpegaudio,aac,aac_latm,flac,opus,vorbis,ac3,dca
+    --enable-decoder=mp3,mp3float,aac,aac_latm,flac,vorbis,opus,alac,amrnb,amrwb,wmav1,wmav2,wmapro,wmalossless,ape,wavpack,tta,ac3,eac3,dca,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,pcm_alaw,pcm_mulaw
+)
+
+build_abi() {
+    local ABI="$1"
+    local ARCH="$2"
+    local CPU="$3"
+    local TARGET_TRIPLE="$4"
+    local EXTRA_FLAGS="${5:-}"
+
+    local PREFIX="${OUT_DIR}/${ABI}"
+    local BUILD_DIR="${THIRD_PARTY_DIR}/build/${ABI}"
+    rm -rf "${BUILD_DIR}"
+    mkdir -p "${BUILD_DIR}" "${PREFIX}"
+
+    local CC="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${API_LEVEL}-clang"
+    local CXX="${TOOLCHAIN}/bin/${TARGET_TRIPLE}${API_LEVEL}-clang++"
+    local AR="${TOOLCHAIN}/bin/llvm-ar"
+    local NM="${TOOLCHAIN}/bin/llvm-nm"
+    local RANLIB="${TOOLCHAIN}/bin/llvm-ranlib"
+    local STRIP="${TOOLCHAIN}/bin/llvm-strip"
+
+    echo "=== Building FFmpeg ${FFMPEG_VERSION} for ${ABI} ==="
+    pushd "${BUILD_DIR}" >/dev/null
+    "${SRC_DIR}/configure" \
+        --prefix="${PREFIX}" \
+        --target-os=android \
+        --arch="${ARCH}" \
+        --cpu="${CPU}" \
+        --enable-cross-compile \
+        --cc="${CC}" \
+        --cxx="${CXX}" \
+        --host-cc="${TOOLCHAIN}/bin/clang" \
+        --ar="${AR}" \
+        --nm="${NM}" \
+        --ranlib="${RANLIB}" \
+        --strip="${STRIP}" \
+        --sysroot="${TOOLCHAIN}/sysroot" \
+        --extra-cflags="-O2 -fPIC -DANDROID" \
+        --extra-ldflags="-Wl,-z,max-page-size=16384" \
+        --disable-asm \
+        ${EXTRA_FLAGS} \
+        "${COMMON_FLAGS[@]}"
+
+    "${MAKE_BIN}" -j"$(nproc)"
+    "${MAKE_BIN}" install
+    mkdir -p "${ROOT_DIR}/core/audio/src/main/jniLibs/${ABI}"
+    cp -f "${PREFIX}/lib/"*.so "${ROOT_DIR}/core/audio/src/main/jniLibs/${ABI}/"
+    popd >/dev/null
+}
+
+build_abi "arm64-v8a" "aarch64" "armv8-a" "aarch64-linux-android"
+build_abi "armeabi-v7a" "arm" "armv7-a" "armv7a-linux-androideabi"
+build_abi "x86_64" "x86_64" "x86-64" "x86_64-linux-android"
+build_abi "x86" "x86" "i686" "i686-linux-android"
+
+echo "FFmpeg build complete at ${OUT_DIR}"

@@ -1,0 +1,502 @@
+package com.sureshsoudararajan.yaazh.data.repository
+
+import android.app.RecoverableSecurityException
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.net.toUri
+import androidx.documentfile.provider.DocumentFile
+import com.sureshsoudararajan.yaazh.core.audio.PlaybackController
+import com.sureshsoudararajan.yaazh.core.common.AppResult
+import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
+import com.sureshsoudararajan.yaazh.core.common.PathValidator
+import com.sureshsoudararajan.yaazh.core.database.dao.PlaybackHistoryDao
+import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
+import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
+import com.sureshsoudararajan.yaazh.core.database.toDomain
+import com.sureshsoudararajan.yaazh.core.datastore.YaazhPreferencesDataSource
+import com.sureshsoudararajan.yaazh.core.model.Album
+import com.sureshsoudararajan.yaazh.core.model.Artist
+import com.sureshsoudararajan.yaazh.core.model.FolderItem
+import com.sureshsoudararajan.yaazh.core.model.Genre
+import com.sureshsoudararajan.yaazh.core.model.PlaybackStats
+import com.sureshsoudararajan.yaazh.core.model.ScanProgress
+import com.sureshsoudararajan.yaazh.core.model.Song
+import com.sureshsoudararajan.yaazh.core.model.SortOrder
+import com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner
+import com.sureshsoudararajan.yaazh.domain.repository.DeleteSongsResult
+import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class LibraryRepositoryImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val songDao: SongDao,
+    private val playbackHistoryDao: PlaybackHistoryDao,
+    private val scanner: MusicLibraryScanner,
+    private val preferencesDataSource: YaazhPreferencesDataSource,
+    private val dispatchers: DispatcherProvider,
+    private val playbackController: PlaybackController,
+) : LibraryRepository {
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val _scanProgress = MutableStateFlow(ScanProgress())
+
+    init {
+        playbackController.setPlaybackCallbacks(
+            onRecorded = { song, listenedMs ->
+                if (song.id > 0L) {
+                    scope.launch { recordPlayback(song.id, listenedMs) }
+                }
+            },
+            onPositionSave = { songId, posMs ->
+                if (songId > 0L) {
+                    scope.launch { preferencesDataSource.saveLastPlaybackPosition(songId, posMs) }
+                }
+            },
+        )
+    }
+
+    override fun observeSongs(sortOrder: SortOrder): Flow<List<Song>> {
+        val source = when (sortOrder) {
+            SortOrder.TITLE_ASC -> songDao.observeAllByTitleAsc()
+            SortOrder.TITLE_DESC -> songDao.observeAllByTitleDesc()
+            SortOrder.ARTIST_ASC -> songDao.observeAllByArtistAsc()
+            SortOrder.ALBUM_ASC -> songDao.observeAllByAlbumAsc()
+            SortOrder.DURATION_DESC -> songDao.observeAllByDurationDesc()
+            SortOrder.DATE_ADDED_DESC -> songDao.observeAllByDateAddedDesc()
+            SortOrder.PLAY_COUNT_DESC -> songDao.observeAllByPlayCountDesc()
+            SortOrder.YEAR_DESC -> songDao.observeAllByYearDesc()
+            SortOrder.SIZE_DESC -> songDao.observeAllBySizeDesc()
+        }
+        return source.map { list -> list.map { it.toDomain() } }
+    }
+
+    override fun observeAlbums(): Flow<List<Album>> =
+        songDao.observeAlbums().map { list -> list.map { it.toDomain() } }
+
+    override fun observeArtists(): Flow<List<Artist>> =
+        songDao.observeArtists().map { list -> list.map { it.toDomain() } }
+
+    override fun observeGenres(): Flow<List<Genre>> =
+        songDao.observeGenres().map { list -> list.map { it.toDomain() } }
+
+    override fun observeFolders(): Flow<List<FolderItem>> =
+        songDao.observeAllByTitleAsc().map { entities ->
+            entities.groupBy { entity ->
+                val p = entity.filePath
+                if (p.startsWith("/")) {
+                    p.substringBeforeLast('/', "/")
+                } else {
+                    entity.contentUri.substringBeforeLast('/')
+                }
+            }.map { (folderPath, items) ->
+                val isSaf = !folderPath.startsWith("/")
+                FolderItem(
+                    path = folderPath,
+                    displayName = folderPath.substringAfterLast('/').ifBlank { folderPath },
+                    songCount = items.size,
+                    totalSizeBytes = items.sumOf { it.fileSizeBytes },
+                    isSafUri = isSaf,
+                )
+            }.sortedBy { it.displayName.lowercase() }
+        }
+
+    override fun observeRecentlyAdded(limit: Int): Flow<List<Song>> =
+        songDao.observeRecentlyAdded(limit).map { list -> list.map { it.toDomain() } }
+
+    override fun observeRecentlyPlayed(limit: Int): Flow<List<Song>> =
+        songDao.observeRecentlyPlayed(limit).map { list -> list.map { it.toDomain() } }
+
+    override fun observeMostPlayed(limit: Int): Flow<List<Song>> =
+        songDao.observeMostPlayed(limit).map { list -> list.map { it.toDomain() } }
+
+    override fun observeFavorites(): Flow<List<Song>> =
+        songDao.observeFavorites().map { list -> list.map { it.toDomain() } }
+
+    override fun observeDownloads(): Flow<List<Song>> =
+        songDao.observeDownloads().map { list -> list.map { it.toDomain() } }
+
+    override fun observeLargeFiles(minSizeBytes: Long): Flow<List<Song>> =
+        songDao.observeLargeFiles(minSizeBytes).map { list -> list.map { it.toDomain() } }
+
+    override fun observeSongsByAlbum(albumId: Long): Flow<List<Song>> =
+        songDao.observeSongsByAlbum(albumId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeSongsByArtist(artistId: Long): Flow<List<Song>> =
+        songDao.observeSongsByArtist(artistId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeAlbumsByArtist(artistId: Long): Flow<List<Album>> =
+        songDao.observeAlbumsByArtist(artistId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeSongsByGenre(genre: String): Flow<List<Song>> =
+        songDao.observeSongsByGenre(genre).map { list -> list.map { it.toDomain() } }
+
+    override fun observeSongsByFolder(folderPath: String): Flow<List<Song>> =
+        songDao.observeSongsByFolderPrefix(folderPath).map { list -> list.map { it.toDomain() } }
+
+    override fun observeScanProgress(): Flow<ScanProgress> = _scanProgress.asStateFlow()
+
+    override fun observePlaybackStats(): Flow<PlaybackStats> = combine(
+        playbackHistoryDao.observeTotalPlays(),
+        playbackHistoryDao.observeTotalListeningTimeMs(),
+        songDao.observeSongCount(),
+        songDao.observeTotalStorageBytes(),
+        songDao.observeMostPlayed(10),
+    ) { plays, listenMs, totalSongs, totalBytes, topSongsEntities ->
+        val topSongs = topSongsEntities.map { it.toDomain() }
+        val topArtists = topSongs.groupBy { it.artist }.map { (name, songs) ->
+            Artist(
+                id = songs.first().artistId,
+                name = name,
+                albumCount = songs.map { it.albumId }.distinct().size,
+                songCount = songs.sumOf { it.playCount },
+                artworkUri = songs.firstOrNull { it.artworkUri != null }?.artworkUri,
+            )
+        }.sortedByDescending { it.songCount }
+        val topAlbums = topSongs.groupBy { it.albumId }.map { (albumId, songs) ->
+            Album(
+                id = albumId,
+                name = songs.first().album,
+                artist = songs.first().artist,
+                artistId = songs.first().artistId,
+                songCount = songs.sumOf { it.playCount },
+                artworkUri = songs.firstOrNull { it.artworkUri != null }?.artworkUri,
+            )
+        }.sortedByDescending { it.songCount }
+
+        PlaybackStats(
+            totalSongsPlayed = plays,
+            totalListeningTimeMs = listenMs,
+            totalSongsInLibrary = totalSongs,
+            totalStorageBytes = totalBytes,
+            topArtists = topArtists,
+            topAlbums = topAlbums,
+            topSongs = topSongs,
+        )
+    }
+
+    override suspend fun getSongById(songId: Long): Song? = withContext(dispatchers.io) {
+        songDao.getById(songId)?.toDomain()
+    }
+
+    override suspend fun scanLibrary(forceRebuild: Boolean) = withContext(dispatchers.io) {
+        if (_scanProgress.value.isScanning) return@withContext
+        _scanProgress.value = ScanProgress(isScanning = true)
+
+        runCatching {
+            val excluded = preferencesDataSource.excludedFolders.first()
+            val safUris = preferencesDataSource.safTreeUris.first()
+            val existingByUri = if (forceRebuild) {
+                emptyMap()
+            } else {
+                songDao.getAllSnapshot().associateBy { it.contentUri }
+            }
+
+            val mediaCandidates = scanner.queryMediaStoreCandidates(excluded)
+            val safCandidates = scanner.querySafCandidates(safUris, excluded)
+            val combined = (mediaCandidates + safCandidates).distinctBy { it.contentUri }
+
+            val total = combined.size
+            val pendingBatch = mutableListOf<com.sureshsoudararajan.yaazh.core.database.entity.SongEntity>()
+            if (forceRebuild) {
+                songDao.clearAll()
+            }
+
+            combined.forEachIndexed { idx, candidate ->
+                val existing = existingByUri[candidate.contentUri]
+                val unchanged = existing != null &&
+                    !forceRebuild &&
+                    existing.dateModifiedSec == candidate.dateModifiedSec &&
+                    existing.fileSizeBytes == candidate.fileSizeBytes
+
+                if (!unchanged) {
+                    pendingBatch += scanner.enrichCandidate(candidate, existing)
+                    if (pendingBatch.size >= 25) {
+                        songDao.upsertAll(pendingBatch.toList())
+                        pendingBatch.clear()
+                    }
+                }
+
+                if (idx % 10 == 0 || idx == total - 1) {
+                    _scanProgress.value = _scanProgress.value.copy(
+                        scannedCount = idx + 1,
+                        totalCount = total,
+                        currentFile = candidate.displayName,
+                    )
+                }
+            }
+
+            if (pendingBatch.isNotEmpty()) {
+                songDao.upsertAll(pendingBatch)
+                pendingBatch.clear()
+            }
+
+            if (!forceRebuild) {
+                val validUris = combined.map { it.contentUri }
+                val removed = if (validUris.isEmpty()) {
+                    val count = existingByUri.size
+                    songDao.clearAll()
+                    count
+                } else {
+                    val validSet = validUris.toHashSet()
+                    val missingIds = existingByUri.values
+                        .filter { it.contentUri !in validSet }
+                        .map { it.id }
+                    if (missingIds.isNotEmpty()) {
+                        missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+                    } else {
+                        0
+                    }
+                }
+                val duplicates = findDuplicates().size
+                _scanProgress.value = ScanProgress(
+                    isScanning = false,
+                    scannedCount = total,
+                    totalCount = total,
+                    duplicatesFound = duplicates,
+                    missingRemoved = removed,
+                )
+                return@withContext
+            }
+
+            _scanProgress.value = ScanProgress(
+                isScanning = false,
+                scannedCount = total,
+                totalCount = total,
+                duplicatesFound = findDuplicates().size,
+            )
+        }.onFailure { err ->
+            _scanProgress.value = ScanProgress(
+                isScanning = false,
+                errorMessage = err.localizedMessage ?: "Library scan failed",
+            )
+        }
+    }
+
+    override suspend fun toggleFavorite(songId: Long) = withContext(dispatchers.io) {
+        songDao.toggleFavorite(songId)
+        songDao.getById(songId)?.toDomain()?.let { playbackController.updateSongInQueue(it) }
+        Unit
+    }
+
+    override suspend fun setFavorite(songIds: List<Long>, favorite: Boolean) = withContext(dispatchers.io) {
+        if (songIds.isNotEmpty()) {
+            songIds.chunked(500).forEach { songDao.setFavorite(it, favorite) }
+            songIds.forEach { id ->
+                songDao.getById(id)?.toDomain()?.let { playbackController.updateSongInQueue(it) }
+            }
+        }
+    }
+
+    override suspend fun setRating(songId: Long, rating: Int) = withContext(dispatchers.io) {
+        songDao.setRating(songId, rating.coerceIn(0, 5))
+    }
+
+    override suspend fun recordPlayback(songId: Long, listenedMs: Long) = withContext(dispatchers.io) {
+        val now = System.currentTimeMillis()
+        songDao.incrementPlayCount(songId, now)
+        playbackHistoryDao.insert(
+            PlaybackHistoryEntity(
+                songId = songId,
+                playedAtMs = now,
+                durationListenedMs = listenedMs.coerceAtLeast(0L),
+            ),
+        )
+    }
+
+    override suspend fun renameSongFile(songId: Long, newFileName: String): AppResult<Song> =
+        withContext(dispatchers.io) {
+            val entity = songDao.getById(songId) ?: return@withContext AppResult.Error("Song not found")
+            val sanitized = PathValidator.sanitizeFileName(newFileName)
+            val uri = entity.contentUri.toUri()
+            val isSafDoc = uri.authority == "com.android.externalstorage.documents"
+
+            if (isSafDoc) {
+                val doc = DocumentFile.fromSingleUri(context, uri)
+                val oldName = doc?.name ?: ""
+                val ext = PathValidator.extractExtension(oldName)
+                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
+                    "$sanitized.$ext"
+                } else {
+                    sanitized
+                }
+                if (doc != null && doc.renameTo(targetName)) {
+                    val updated = entity.copy(
+                        title = targetName.substringBeforeLast('.'),
+                        contentUri = doc.uri.toString(),
+                        filePath = doc.uri.toString(),
+                    )
+                    songDao.upsert(updated)
+                    val domainSong = updated.toDomain()
+                    playbackController.updateSongInQueue(domainSong)
+                    return@withContext AppResult.Success(domainSong)
+                }
+            }
+
+            if (entity.filePath.startsWith("/") && PathValidator.isSafeLocalFile(entity.filePath)) {
+                val oldFile = File(entity.filePath)
+                val ext = PathValidator.extractExtension(oldFile.name)
+                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
+                    "$sanitized.$ext"
+                } else {
+                    sanitized
+                }
+                val newFile = File(oldFile.parentFile, targetName)
+                if (oldFile.exists() && oldFile.renameTo(newFile)) {
+                    runCatching {
+                        val values = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                        }
+                        context.contentResolver.update(uri, values, null, null)
+                    }
+                    MediaScannerConnection.scanFile(context, arrayOf(newFile.absolutePath), null, null)
+                    val updated = entity.copy(
+                        filePath = newFile.absolutePath,
+                        title = targetName.substringBeforeLast('.'),
+                    )
+                    songDao.upsert(updated)
+                    val domainSong = updated.toDomain()
+                    playbackController.updateSongInQueue(domainSong)
+                    return@withContext AppResult.Success(domainSong)
+                }
+            }
+
+            // Fallback: MediaStore DISPLAY_NAME update on Android 10+ when app owns or has access
+            val mediastoreRenamed = runCatching {
+                val ext = PathValidator.extractExtension(entity.filePath.ifBlank { entity.title })
+                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
+                    "$sanitized.$ext"
+                } else {
+                    sanitized
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                }
+                context.contentResolver.update(uri, values, null, null) > 0
+            }.getOrDefault(false)
+
+            if (mediastoreRenamed) {
+                val updated = entity.copy(title = sanitized.substringBeforeLast('.'))
+                songDao.upsert(updated)
+                val domainSong = updated.toDomain()
+                playbackController.updateSongInQueue(domainSong)
+                return@withContext AppResult.Success(domainSong)
+            }
+
+            AppResult.Error("Allow All Files Access or SAF folder write permission to rename this file.")
+        }
+
+    override suspend fun deleteSongs(songIds: List<Long>): DeleteSongsResult = withContext(dispatchers.io) {
+        if (songIds.isEmpty()) return@withContext DeleteSongsResult.Deleted(0)
+        var deletedCount = 0
+        val successfullyRemovedIds = mutableListOf<Long>()
+        val pendingMediaStoreUris = mutableListOf<Uri>()
+        val pendingMediaStoreIds = mutableListOf<Long>()
+        var api29Sender: android.content.IntentSender? = null
+        val hasAllFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+
+        for (id in songIds) {
+            val entity = songDao.getById(id) ?: continue
+            val uri = entity.contentUri.toUri()
+            val isSafDoc = uri.authority == "com.android.externalstorage.documents"
+
+            var deletedDirect = false
+            if (isSafDoc) {
+                deletedDirect = runCatching {
+                    DocumentFile.fromSingleUri(context, uri)?.delete() == true
+                }.getOrDefault(false)
+            } else if (hasAllFilesAccess && entity.filePath.startsWith("/") && PathValidator.isSafeLocalFile(entity.filePath)) {
+                val f = File(entity.filePath)
+                if (!f.exists() || f.delete()) {
+                    deletedDirect = true
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                    MediaScannerConnection.scanFile(context, arrayOf(entity.filePath), null, null)
+                }
+            } else {
+                try {
+                    val rows = context.contentResolver.delete(uri, null, null)
+                    if (rows > 0) {
+                        deletedDirect = true
+                    } else if (entity.filePath.startsWith("/") && PathValidator.isSafeLocalFile(entity.filePath)) {
+                        deletedDirect = File(entity.filePath).delete()
+                    }
+                } catch (sec: SecurityException) {
+                    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                        api29Sender = sec.userAction.actionIntent.intentSender
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+
+            if (deletedDirect) {
+                deletedCount++
+                successfullyRemovedIds += id
+            } else if (!isSafDoc && entity.contentUri.startsWith("content://media/")) {
+                pendingMediaStoreUris += uri
+                pendingMediaStoreIds += id
+            }
+        }
+
+        if (successfullyRemovedIds.isNotEmpty()) {
+            songDao.deleteByIds(successfullyRemovedIds)
+        }
+
+        if (pendingMediaStoreUris.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sender = runCatching {
+                    MediaStore.createDeleteRequest(context.contentResolver, pendingMediaStoreUris).intentSender
+                }.getOrNull()
+                if (sender != null) {
+                    return@withContext DeleteSongsResult.RequiresConfirmation(
+                        intentSender = sender,
+                        pendingSongIds = pendingMediaStoreIds,
+                    )
+                }
+            } else if (api29Sender != null) {
+                return@withContext DeleteSongsResult.RequiresConfirmation(
+                    intentSender = api29Sender!!,
+                    pendingSongIds = pendingMediaStoreIds,
+                )
+            }
+        }
+
+        if (deletedCount == 0) {
+            DeleteSongsResult.Error(
+                "Could not delete the selected audio file(s). Grant write access for SAF folders or confirm deletion when prompted.",
+            )
+        } else {
+            DeleteSongsResult.Deleted(deletedCount)
+        }
+    }
+
+    override suspend fun confirmSongsDeleted(songIds: List<Long>): Int = withContext(dispatchers.io) {
+        if (songIds.isEmpty()) return@withContext 0
+        songIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+    }
+
+    override suspend fun findDuplicates(): List<List<Song>> = withContext(dispatchers.io) {
+        songDao.getAllSnapshot()
+            .groupBy { it.fileHash }
+            .values
+            .filter { it.size > 1 }
+            .map { group -> group.map { it.toDomain() } }
+    }
+}

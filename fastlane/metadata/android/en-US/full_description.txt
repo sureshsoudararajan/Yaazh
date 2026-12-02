@@ -1,0 +1,9 @@
+Yaazh is an open-source, completely offline Android music player built with Material 3, Media3 ExoPlayer, and native LGPL FFmpeg decoding.
+
+Features:
+- 100% offline with zero internet permission, ads, or telemetry
+- Wide format support: MP3, FLAC, Opus, OGG, WAV, AAC, M4A, ALAC, WMA, AIFF, APE, WavPack, TTA, AC-3, E-AC-3, DTS, DSD (DSF/DFF), MKA, CAF
+- Material 3 UI with 12 color presets, AMOLED Black, Dynamic Color, and 2 Now Playing layouts
+- MediaStore + Storage Access Framework (SAF) scanning with duplicate detection
+- Synchronized LRC lyrics, M3U/M3U8 playlists, smart playlists, and ID3/FLAC tag editor
+- ReplayGain, crossfade, gapless playback, channel balance, mono mode, and equalizer presets

@@ -1,0 +1,47 @@
+package com.sureshsoudararajan.yaazh
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sureshsoudararajan.yaazh.core.model.AppearancePreferences
+import com.sureshsoudararajan.yaazh.core.model.PlaybackState
+import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
+import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
+import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class MainViewModel @Inject constructor(
+    preferencesRepository: PreferencesRepository,
+    private val playbackRepository: PlaybackRepository,
+    private val libraryRepository: LibraryRepository,
+) : ViewModel() {
+    val appearancePreferences: StateFlow<AppearancePreferences> =
+        preferencesRepository.appearancePreferences.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AppearancePreferences(),
+        )
+
+    val playbackState: StateFlow<PlaybackState> =
+        playbackRepository.playbackState.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = PlaybackState(),
+        )
+
+    fun onAudioPermissionGranted() {
+        viewModelScope.launch {
+            libraryRepository.scanLibrary(forceRebuild = false)
+        }
+    }
+
+    fun togglePlayPause() = playbackRepository.togglePlayPause()
+    fun skipToNext() = playbackRepository.skipToNext()
+    fun playExternalUri(uri: String, title: String? = null) = playbackRepository.playExternalUri(uri, title)
+    fun clearPlaybackError() = playbackRepository.clearError()
+}

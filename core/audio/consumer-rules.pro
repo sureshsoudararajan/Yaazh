@@ -1,0 +1,1 @@
+-keep class com.sureshsoudararajan.yaazh.core.audio.ffmpeg.** { *; }

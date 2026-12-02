@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.sureshsoudararajan.yaazh.SHORTCUT_SEARCH"
+            android:targetPackage="com.sureshsoudararajan.yaazh"
+            android:targetClass="com.sureshsoudararajan.yaazh.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="favorites"
+        android:enabled="true"
+        android:icon="@android:drawable/btn_star_big_on"
+        android:shortcutShortLabel="@string/shortcut_favorites">
+        <intent
+            android:action="com.sureshsoudararajan.yaazh.SHORTCUT_FAVORITES"
+            android:targetPackage="com.sureshsoudararajan.yaazh"
+            android:targetClass="com.sureshsoudararajan.yaazh.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="recently_played"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_media_play"
+        android:shortcutShortLabel="@string/shortcut_recently_played">
+        <intent
+            android:action="com.sureshsoudararajan.yaazh.SHORTCUT_RECENTLY_PLAYED"
+            android:targetPackage="com.sureshsoudararajan.yaazh"
+            android:targetClass="com.sureshsoudararajan.yaazh.MainActivity" />
+    </shortcut>
+</shortcuts>

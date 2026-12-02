@@ -1,0 +1,56 @@
+package com.sureshsoudararajan.yaazh
+
+import android.app.Application
+import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
+import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
+import com.sureshsoudararajan.yaazh.widget.YaazhWidgetUpdater
+import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltAndroidApp
+class YaazhApplication : Application() {
+
+    @Inject
+    lateinit var playbackRepository: PlaybackRepository
+
+    @Inject
+    lateinit var preferencesRepository: PreferencesRepository
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        appScope.launch {
+            combine(
+                playbackRepository.playbackState.distinctUntilChanged { old, new ->
+                    old.currentSong?.id == new.currentSong?.id &&
+                        old.currentSong?.title == new.currentSong?.title &&
+                        old.currentSong?.artist == new.currentSong?.artist &&
+                        old.currentSong?.artworkUri == new.currentSong?.artworkUri &&
+                        old.isPlaying == new.isPlaying
+                },
+                preferencesRepository.appearancePreferences.distinctUntilChanged { old, new ->
+                    old.widgetThemeStyle == new.widgetThemeStyle &&
+                        old.widgetShowAlbum == new.widgetShowAlbum &&
+                        old.widgetShowPreviousButton == new.widgetShowPreviousButton &&
+                        old.widgetCornerRadiusDp == new.widgetCornerRadiusDp &&
+                        old.themePreset == new.themePreset &&
+                        old.themeMode == new.themeMode &&
+                        old.customAccentArgb == new.customAccentArgb
+                },
+            ) { state, appearance ->
+                state to appearance
+            }.collect { (state, appearance) ->
+                runCatching {
+                    YaazhWidgetUpdater.updateAllNow(this@YaazhApplication, state, appearance)
+                }
+            }
+        }
+    }
+}

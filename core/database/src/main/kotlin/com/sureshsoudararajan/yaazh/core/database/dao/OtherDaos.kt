@@ -1,0 +1,145 @@
+package com.sureshsoudararajan.yaazh.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import com.sureshsoudararajan.yaazh.core.database.entity.EqualizerPresetEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.LyricsEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistSongCrossRef
+import com.sureshsoudararajan.yaazh.core.database.entity.SearchHistoryEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY updated_at_ms DESC, name COLLATE NOCASE ASC")
+    fun observePlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
+    suspend fun getPlaylistById(playlistId: Long): PlaylistEntity?
+
+    @Query(
+        """
+        SELECT songs.* FROM songs
+        INNER JOIN playlist_songs ON songs.id = playlist_songs.song_id
+        WHERE playlist_songs.playlist_id = :playlistId
+        ORDER BY playlist_songs.position ASC
+        """
+    )
+    fun observePlaylistSongs(playlistId: Long): Flow<List<SongEntity>>
+
+    @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = :playlistId")
+    suspend fun getSongCount(playlistId: Long): Int
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(songs.duration_ms), 0) FROM songs
+        INNER JOIN playlist_songs ON songs.id = playlist_songs.song_id
+        WHERE playlist_songs.playlist_id = :playlistId
+        """
+    )
+    suspend fun getTotalDurationMs(playlistId: Long): Long
+
+    @Query(
+        """
+        SELECT songs.artwork_uri FROM songs
+        INNER JOIN playlist_songs ON songs.id = playlist_songs.song_id
+        WHERE playlist_songs.playlist_id = :playlistId AND songs.artwork_uri IS NOT NULL
+        ORDER BY playlist_songs.position ASC LIMIT 1
+        """
+    )
+    suspend fun getFirstArtworkUri(playlistId: Long): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylist(playlist: PlaylistEntity): Long
+
+    @Query("UPDATE playlists SET name = :newName, updated_at_ms = :updatedAtMs WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, newName: String, updatedAtMs: Long)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPlaylistSongs(refs: List<PlaylistSongCrossRef>)
+
+    @Query("DELETE FROM playlist_songs WHERE playlist_id = :playlistId AND song_id = :songId")
+    suspend fun removeSongFromPlaylist(playlistId: Long, songId: Long)
+
+    @Query("DELETE FROM playlist_songs WHERE playlist_id = :playlistId")
+    suspend fun clearPlaylistSongs(playlistId: Long)
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_songs WHERE playlist_id = :playlistId")
+    suspend fun getMaxPosition(playlistId: Long): Int
+
+    @Transaction
+    suspend fun replacePlaylistOrder(playlistId: Long, orderedSongIds: List<Long>, nowMs: Long) {
+        clearPlaylistSongs(playlistId)
+        val refs = orderedSongIds.distinct().mapIndexed { idx, songId ->
+            PlaylistSongCrossRef(
+                playlistId = playlistId,
+                songId = songId,
+                position = idx,
+                addedAtMs = nowMs,
+            )
+        }
+        insertPlaylistSongs(refs)
+    }
+}
+
+@Dao
+interface PlaybackHistoryDao {
+    @Insert
+    suspend fun insert(entry: PlaybackHistoryEntity)
+
+    @Query("SELECT COUNT(*) FROM playback_history")
+    fun observeTotalPlays(): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(duration_listened_ms), 0) FROM playback_history")
+    fun observeTotalListeningTimeMs(): Flow<Long>
+}
+
+@Dao
+interface EqualizerPresetDao {
+    @Query("SELECT * FROM equalizer_presets ORDER BY is_built_in DESC, name COLLATE NOCASE ASC")
+    fun observePresets(): Flow<List<EqualizerPresetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(presets: List<EqualizerPresetEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(preset: EqualizerPresetEntity): Long
+
+    @Query("UPDATE equalizer_presets SET name = :newName WHERE id = :presetId AND is_built_in = 0")
+    suspend fun renameCustomPreset(presetId: Long, newName: String)
+
+    @Query("DELETE FROM equalizer_presets WHERE id = :presetId AND is_built_in = 0")
+    suspend fun deleteCustomPreset(presetId: Long)
+}
+
+@Dao
+interface LyricsDao {
+    @Query("SELECT * FROM lyrics WHERE song_id = :songId LIMIT 1")
+    suspend fun getForSong(songId: Long): LyricsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LyricsEntity)
+}
+
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT query FROM search_history ORDER BY searched_at_ms DESC LIMIT 25")
+    fun observeRecentSearches(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SearchHistoryEntity)
+
+    @Query("DELETE FROM search_history WHERE query = :query")
+    suspend fun deleteQuery(query: String)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearAll()
+}

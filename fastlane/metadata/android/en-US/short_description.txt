@@ -1,0 +1,1 @@
+Privacy-first, 100% offline Material 3 music player with FFmpeg codec support.

@@ -1,0 +1,372 @@
+package com.sureshsoudararajan.yaazh.data.repository
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.core.net.toUri
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import com.sureshsoudararajan.yaazh.core.audio.PlaybackController
+import com.sureshsoudararajan.yaazh.core.audio.ffmpeg.FfmpegNativeBridge
+import com.sureshsoudararajan.yaazh.core.audio.ffmpeg.FfmpegStreamBridge
+import com.sureshsoudararajan.yaazh.core.common.AppResult
+import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
+import com.sureshsoudararajan.yaazh.core.common.PathValidator
+import com.sureshsoudararajan.yaazh.core.database.dao.LyricsDao
+import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
+import com.sureshsoudararajan.yaazh.core.database.entity.LyricsEntity
+import com.sureshsoudararajan.yaazh.core.database.toDomain
+import com.sureshsoudararajan.yaazh.core.model.AudioFormat
+import com.sureshsoudararajan.yaazh.core.model.MetadataEditRequest
+import com.sureshsoudararajan.yaazh.core.model.Song
+import com.sureshsoudararajan.yaazh.domain.repository.MetadataRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class MetadataRepositoryImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val songDao: SongDao,
+    private val lyricsDao: LyricsDao,
+    private val dispatchers: DispatcherProvider,
+    private val playbackController: PlaybackController,
+) : MetadataRepository {
+
+    @OptIn(UnstableApi::class)
+    override suspend fun readFullMetadata(song: Song): AppResult<MetadataEditRequest> =
+        withContext(dispatchers.io) {
+            val dbLyrics = lyricsDao.getForSong(song.id)?.rawText
+            val probed = if (FfmpegNativeBridge.isLibraryLoaded && song.contentUri.isNotBlank()) {
+                val uri = song.contentUri.toUri()
+                val ds = DefaultDataSource.Factory(context).createDataSource()
+                FfmpegStreamBridge(ds, uri).use { bridge ->
+                    FfmpegNativeBridge.probeMetadata(bridge)
+                }
+            } else {
+                null
+            }
+
+            AppResult.Success(
+                MetadataEditRequest(
+                    songId = song.id,
+                    title = probed?.title?.takeIf { it.isNotBlank() } ?: song.title,
+                    artist = probed?.artist?.takeIf { it.isNotBlank() } ?: song.artist,
+                    album = probed?.album?.takeIf { it.isNotBlank() } ?: song.album,
+                    albumArtist = probed?.albumArtist?.takeIf { it.isNotBlank() } ?: song.albumArtist,
+                    genre = probed?.genre?.takeIf { it.isNotBlank() } ?: song.genre,
+                    year = probed?.date?.take(4)?.toIntOrNull() ?: song.year,
+                    trackNumber = probed?.track?.substringBefore('/')?.trim()?.toIntOrNull() ?: song.trackNumber,
+                    discNumber = probed?.disc?.substringBefore('/')?.trim()?.toIntOrNull() ?: song.discNumber,
+                    composer = probed?.composer?.takeIf { it.isNotBlank() } ?: song.composer,
+                    lyrics = dbLyrics ?: probed?.lyrics?.takeIf { it.isNotBlank() },
+                ),
+            )
+        }
+
+    override suspend fun writeMetadata(request: MetadataEditRequest): AppResult<Song> =
+        withContext(dispatchers.io) {
+            val entity = songDao.getById(request.songId)
+                ?: return@withContext AppResult.Error("Song not found in database")
+            val format = AudioFormat.entries.firstOrNull { it.name == entity.audioFormatName } ?: AudioFormat.UNKNOWN
+
+            val fileBytes = readSourceBytes(entity.contentUri, entity.filePath)
+                ?: return@withContext AppResult.Error("Cannot read audio file bytes; check storage access.")
+
+            val updatedBytes: ByteArray = when (format) {
+                AudioFormat.MP3 -> Id3v2TagWriter.rewriteMp3WithId3v2(fileBytes, request)
+                AudioFormat.FLAC -> FlacTagWriter.rewriteFlacVorbisComments(fileBytes, request)
+                else -> {
+                    // For formats without in-place container rewriters (or read-only SAF), update library DB & artwork cache cleanly
+                    fileBytes
+                }
+            }
+
+            val fileWritten = if (updatedBytes !== fileBytes) {
+                writeTargetBytes(entity.contentUri, entity.filePath, updatedBytes)
+            } else {
+                true
+            }
+
+            if (!fileWritten) {
+                return@withContext AppResult.Error(
+                    "Android Scoped Storage denied write access to this file. Grant write access via SAF folder selection or system write prompt.",
+                )
+            }
+
+            var updatedArtUri = entity.artworkUri
+            if (request.removeArtwork) {
+                updatedArtUri = null
+            } else if (request.newArtworkBytes != null && request.newArtworkBytes!!.isNotEmpty()) {
+                val artDir = File(context.filesDir, "artwork").apply { mkdirs() }
+                val artFile = File(artDir, "edited_${entity.id}_${System.currentTimeMillis()}.jpg")
+                artFile.writeBytes(request.newArtworkBytes!!)
+                updatedArtUri = Uri.fromFile(artFile).toString()
+            }
+
+            val updatedEntity = entity.copy(
+                title = request.title.trim(),
+                artist = request.artist.trim(),
+                album = request.album.trim(),
+                albumArtist = request.albumArtist.trim(),
+                genre = request.genre.trim(),
+                year = request.year,
+                trackNumber = request.trackNumber,
+                discNumber = request.discNumber,
+                composer = request.composer.trim(),
+                artworkUri = updatedArtUri,
+                fileSizeBytes = updatedBytes.size.toLong(),
+            )
+            songDao.upsert(updatedEntity)
+
+            request.lyrics?.let { lrc ->
+                lyricsDao.upsert(
+                    LyricsEntity(
+                        songId = entity.id,
+                        isSynchronized = LrcParser.parse(entity.id, lrc).isSynchronized,
+                        rawText = lrc,
+                        sourceLabel = "Embedded / Local",
+                        updatedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+
+            val domainSong = updatedEntity.toDomain()
+            playbackController.updateSongInQueue(domainSong)
+            AppResult.Success(domainSong)
+        }
+
+    private fun readSourceBytes(contentUri: String, filePath: String): ByteArray? = runCatching {
+        if (filePath.startsWith("/") && PathValidator.isSafeLocalFile(filePath)) {
+            val f = File(filePath)
+            if (f.exists() && f.canRead() && f.length() <= 150L * 1024 * 1024) {
+                return@runCatching f.readBytes()
+            }
+        }
+        context.contentResolver.openInputStream(contentUri.toUri())?.use { it.readBytes() }
+    }.getOrNull()
+
+    private fun writeTargetBytes(contentUri: String, filePath: String, bytes: ByteArray): Boolean = runCatching {
+        if (filePath.startsWith("/") && PathValidator.isSafeLocalFile(filePath)) {
+            val target = File(filePath)
+            if (target.canWrite()) {
+                val temp = File(target.parentFile, ".${target.name}.yaazh.tmp")
+                temp.writeBytes(bytes)
+                if (temp.renameTo(target)) return@runCatching true
+                temp.delete()
+            }
+        }
+        context.contentResolver.openOutputStream(contentUri.toUri(), "wt")?.use { out ->
+            out.write(bytes)
+            out.flush()
+            true
+        } ?: false
+    }.getOrDefault(false)
+}
+
+/**
+ * Pure Kotlin ID3v2.3 tag writer supporting UTF-16 text frames, USLT lyrics, and APIC artwork
+ * while preserving the underlying MPEG audio stream intact.
+ */
+object Id3v2TagWriter {
+    fun rewriteMp3WithId3v2(mp3Bytes: ByteArray, req: MetadataEditRequest): ByteArray {
+        val audioOffset = findAudioStartOffset(mp3Bytes)
+        val frames = ByteArrayOutputStream()
+
+        fun writeTextFrame(id: String, value: String) {
+            if (value.isBlank()) return
+            val payload = ByteArrayOutputStream()
+            payload.write(0x03) // UTF-8 encoding (ID3v2.4)
+            payload.write(value.toByteArray(Charsets.UTF_8))
+            val body = payload.toByteArray()
+            frames.write(id.toByteArray(Charsets.US_ASCII))
+            frames.write(toSyncSafeInt(body.size))
+            frames.write(0)
+            frames.write(0)
+            frames.write(body)
+        }
+
+        writeTextFrame("TIT2", req.title)
+        writeTextFrame("TPE1", req.artist)
+        writeTextFrame("TALB", req.album)
+        writeTextFrame("TPE2", req.albumArtist)
+        writeTextFrame("TCON", req.genre)
+        if (req.year > 0) writeTextFrame("TDRC", req.year.toString())
+        if (req.trackNumber > 0) writeTextFrame("TRCK", req.trackNumber.toString())
+        if (req.discNumber > 0) writeTextFrame("TPOS", req.discNumber.toString())
+        writeTextFrame("TCOM", req.composer)
+
+        if (!req.lyrics.isNullOrBlank()) {
+            val body = ByteArrayOutputStream()
+            body.write(0x03) // UTF-8
+            body.write("eng".toByteArray(Charsets.US_ASCII))
+            body.write(0) // content descriptor empty + NUL
+            body.write(req.lyrics!!.toByteArray(Charsets.UTF_8))
+            val b = body.toByteArray()
+            frames.write("USLT".toByteArray(Charsets.US_ASCII))
+            frames.write(toSyncSafeInt(b.size))
+            frames.write(0)
+            frames.write(0)
+            frames.write(b)
+        }
+
+        if (!req.removeArtwork && req.newArtworkBytes != null && req.newArtworkBytes!!.isNotEmpty()) {
+            val body = ByteArrayOutputStream()
+            body.write(0x03) // UTF-8
+            body.write("image/jpeg".toByteArray(Charsets.US_ASCII))
+            body.write(0)
+            body.write(0x03) // Cover (front)
+            body.write(0) // empty description
+            body.write(req.newArtworkBytes!!)
+            val b = body.toByteArray()
+            frames.write("APIC".toByteArray(Charsets.US_ASCII))
+            frames.write(toSyncSafeInt(b.size))
+            frames.write(0)
+            frames.write(0)
+            frames.write(b)
+        }
+
+        val frameBytes = frames.toByteArray()
+        val out = ByteArrayOutputStream(10 + frameBytes.size + (mp3Bytes.size - audioOffset))
+        out.write("ID3".toByteArray(Charsets.US_ASCII))
+        out.write(4) // v2.4
+        out.write(0)
+        out.write(0) // flags
+        out.write(toSyncSafeInt(frameBytes.size))
+        out.write(frameBytes)
+        out.write(mp3Bytes, audioOffset, mp3Bytes.size - audioOffset)
+        return out.toByteArray()
+    }
+
+    private fun findAudioStartOffset(bytes: ByteArray): Int {
+        if (bytes.size >= 10 && bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte()) {
+            val size = ((bytes[6].toInt() and 0x7F) shl 21) or
+                ((bytes[7].toInt() and 0x7F) shl 14) or
+                ((bytes[8].toInt() and 0x7F) shl 7) or
+                (bytes[9].toInt() and 0x7F)
+            return (10 + size).coerceAtMost(bytes.size)
+        }
+        return 0
+    }
+
+    private fun toSyncSafeInt(value: Int): ByteArray = byteArrayOf(
+        ((value shr 21) and 0x7F).toByte(),
+        ((value shr 14) and 0x7F).toByte(),
+        ((value shr 7) and 0x7F).toByte(),
+        (value and 0x7F).toByte(),
+    )
+}
+
+/**
+ * Pure Kotlin FLAC Vorbis Comment writer preserving STREAMINFO & audio frames cleanly.
+ */
+object FlacTagWriter {
+    fun rewriteFlacVorbisComments(flacBytes: ByteArray, req: MetadataEditRequest): ByteArray {
+        if (flacBytes.size < 8 ||
+            flacBytes[0] != 'f'.code.toByte() ||
+            flacBytes[1] != 'L'.code.toByte() ||
+            flacBytes[2] != 'a'.code.toByte() ||
+            flacBytes[3] != 'C'.code.toByte()
+        ) {
+            return flacBytes
+        }
+
+        val preservedBlocks = mutableListOf<Pair<Int, ByteArray>>()
+        var offset = 4
+        var isLast = false
+        while (!isLast && offset + 4 <= flacBytes.size) {
+            val header = flacBytes[offset].toInt() and 0xFF
+            isLast = (header and 0x80) != 0
+            val blockType = header and 0x7F
+            val length = ((flacBytes[offset + 1].toInt() and 0xFF) shl 16) or
+                ((flacBytes[offset + 2].toInt() and 0xFF) shl 8) or
+                (flacBytes[offset + 3].toInt() and 0xFF)
+            offset += 4
+            if (offset + length > flacBytes.size) return flacBytes
+            val payload = flacBytes.copyOfRange(offset, offset + length)
+            offset += length
+            val dropPicture = req.removeArtwork || (req.newArtworkBytes != null)
+            if (blockType != 4 && !(dropPicture && blockType == 6)) {
+                preservedBlocks += blockType to payload
+            }
+        }
+
+        val comments = buildList {
+            if (req.title.isNotBlank()) add("TITLE=${req.title}")
+            if (req.artist.isNotBlank()) add("ARTIST=${req.artist}")
+            if (req.album.isNotBlank()) add("ALBUM=${req.album}")
+            if (req.albumArtist.isNotBlank()) add("ALBUMARTIST=${req.albumArtist}")
+            if (req.genre.isNotBlank()) add("GENRE=${req.genre}")
+            if (req.year > 0) add("DATE=${req.year}")
+            if (req.trackNumber > 0) add("TRACKNUMBER=${req.trackNumber}")
+            if (req.discNumber > 0) add("DISCNUMBER=${req.discNumber}")
+            if (req.composer.isNotBlank()) add("COMPOSER=${req.composer}")
+            if (!req.lyrics.isNullOrBlank()) add("LYRICS=${req.lyrics}")
+        }
+        preservedBlocks += 4 to encodeVorbisCommentBlock(comments)
+
+        if (!req.removeArtwork && req.newArtworkBytes != null && req.newArtworkBytes!!.isNotEmpty()) {
+            preservedBlocks += 6 to encodePictureBlock(req.newArtworkBytes!!)
+        }
+
+        val out = ByteArrayOutputStream(flacBytes.size + 4096)
+        out.write("fLaC".toByteArray(Charsets.US_ASCII))
+        preservedBlocks.forEachIndexed { idx, (type, payload) ->
+            val lastFlag = if (idx == preservedBlocks.lastIndex) 0x80 else 0x00
+            out.write(lastFlag or (type and 0x7F))
+            out.write((payload.size shr 16) and 0xFF)
+            out.write((payload.size shr 8) and 0xFF)
+            out.write(payload.size and 0xFF)
+            out.write(payload)
+        }
+        out.write(flacBytes, offset, flacBytes.size - offset)
+        return out.toByteArray()
+    }
+
+    private fun encodeVorbisCommentBlock(comments: List<String>): ByteArray {
+        val vendor = "Yaazh Tag Editor".toByteArray(Charsets.UTF_8)
+        val out = ByteArrayOutputStream()
+        val buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(vendor.size)
+        out.write(buf.array())
+        out.write(vendor)
+        buf.clear()
+        buf.putInt(comments.size)
+        out.write(buf.array())
+        for (c in comments) {
+            val bytes = c.toByteArray(Charsets.UTF_8)
+            buf.clear()
+            buf.putInt(bytes.size)
+            out.write(buf.array())
+            out.write(bytes)
+        }
+        return out.toByteArray()
+    }
+
+    private fun encodePictureBlock(imageBytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
+        fun writeInt(v: Int) {
+            buf.clear()
+            buf.putInt(v)
+            out.write(buf.array())
+        }
+        val mime = "image/jpeg".toByteArray(Charsets.US_ASCII)
+        writeInt(3) // Front cover
+        writeInt(mime.size)
+        out.write(mime)
+        writeInt(0) // description length
+        writeInt(0) // width
+        writeInt(0) // height
+        writeInt(0) // color depth
+        writeInt(0) // indexed colors
+        writeInt(imageBytes.size)
+        out.write(imageBytes)
+        return out.toByteArray()
+    }
+}

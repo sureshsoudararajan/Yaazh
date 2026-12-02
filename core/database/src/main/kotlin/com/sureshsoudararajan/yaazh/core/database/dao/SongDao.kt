@@ -1,0 +1,192 @@
+package com.sureshsoudararajan.yaazh.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import com.sureshsoudararajan.yaazh.core.database.entity.AlbumAggregationRow
+import com.sureshsoudararajan.yaazh.core.database.entity.ArtistAggregationRow
+import com.sureshsoudararajan.yaazh.core.database.entity.GenreAggregationRow
+import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SongDao {
+    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
+    fun observeAllByTitleAsc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE DESC")
+    fun observeAllByTitleDesc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC")
+    fun observeAllByArtistAsc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY album COLLATE NOCASE ASC, disc_number ASC, track_number ASC")
+    fun observeAllByAlbumAsc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY duration_ms DESC")
+    fun observeAllByDurationDesc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY date_added_sec DESC")
+    fun observeAllByDateAddedDesc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY play_count DESC, title COLLATE NOCASE ASC")
+    fun observeAllByPlayCountDesc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY year DESC, title COLLATE NOCASE ASC")
+    fun observeAllByYearDesc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY file_size_bytes DESC")
+    fun observeAllBySizeDesc(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY date_added_sec DESC LIMIT :limit")
+    fun observeRecentlyAdded(limit: Int): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE last_played_ms > 0 ORDER BY last_played_ms DESC LIMIT :limit")
+    fun observeRecentlyPlayed(limit: Int): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE play_count > 0 ORDER BY play_count DESC, last_played_ms DESC LIMIT :limit")
+    fun observeMostPlayed(limit: Int): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE is_favorite = 1 ORDER BY title COLLATE NOCASE ASC")
+    fun observeFavorites(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE LOWER(file_path) LIKE '%/download/%' OR LOWER(file_path) LIKE '%/downloads/%' ORDER BY date_added_sec DESC")
+    fun observeDownloads(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE file_size_bytes >= :minSizeBytes ORDER BY file_size_bytes DESC")
+    fun observeLargeFiles(minSizeBytes: Long): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE album_id = :albumId ORDER BY disc_number ASC, track_number ASC, title COLLATE NOCASE ASC")
+    fun observeSongsByAlbum(albumId: Long): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE artist_id = :artistId ORDER BY album COLLATE NOCASE ASC, disc_number ASC, track_number ASC")
+    fun observeSongsByArtist(artistId: Long): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE LOWER(genre) = LOWER(:genre) ORDER BY title COLLATE NOCASE ASC")
+    fun observeSongsByGenre(genre: String): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE file_path LIKE :folderPrefix || '%' ORDER BY title COLLATE NOCASE ASC")
+    fun observeSongsByFolderPrefix(folderPrefix: String): Flow<List<SongEntity>>
+
+    @Query(
+        """
+        SELECT album_id, album, COALESCE(NULLIF(album_artist, ''), artist) AS artist, artist_id,
+               MAX(year) AS year, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms,
+               MAX(artwork_uri) AS artwork_uri
+        FROM songs
+        GROUP BY album_id, album
+        ORDER BY album COLLATE NOCASE ASC
+        """
+    )
+    fun observeAlbums(): Flow<List<AlbumAggregationRow>>
+
+    @Query(
+        """
+        SELECT album_id, album, COALESCE(NULLIF(album_artist, ''), artist) AS artist, artist_id,
+               MAX(year) AS year, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms,
+               MAX(artwork_uri) AS artwork_uri
+        FROM songs
+        WHERE artist_id = :artistId
+        GROUP BY album_id, album
+        ORDER BY year DESC, album COLLATE NOCASE ASC
+        """
+    )
+    fun observeAlbumsByArtist(artistId: Long): Flow<List<AlbumAggregationRow>>
+
+    @Query(
+        """
+        SELECT artist_id, artist, COUNT(DISTINCT album_id) AS album_count,
+               COUNT(*) AS song_count, MAX(artwork_uri) AS artwork_uri
+        FROM songs
+        GROUP BY artist_id, artist
+        ORDER BY artist COLLATE NOCASE ASC
+        """
+    )
+    fun observeArtists(): Flow<List<ArtistAggregationRow>>
+
+    @Query(
+        """
+        SELECT genre, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms
+        FROM songs
+        WHERE genre != ''
+        GROUP BY genre
+        ORDER BY genre COLLATE NOCASE ASC
+        """
+    )
+    fun observeGenres(): Flow<List<GenreAggregationRow>>
+
+    @Query(
+        """
+        SELECT songs.* FROM songs
+        JOIN songs_fts ON songs.id = songs_fts.rowid
+        WHERE songs_fts MATCH :ftsQuery
+        ORDER BY songs.title COLLATE NOCASE ASC
+        LIMIT 200
+        """
+    )
+    fun searchSongsFts(ftsQuery: String): Flow<List<SongEntity>>
+
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE title LIKE '%' || :query || '%'
+           OR artist LIKE '%' || :query || '%'
+           OR album LIKE '%' || :query || '%'
+           OR genre LIKE '%' || :query || '%'
+           OR file_path LIKE '%' || :query || '%'
+        ORDER BY title COLLATE NOCASE ASC
+        LIMIT 200
+        """
+    )
+    fun searchSongsLike(query: String): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE id = :songId LIMIT 1")
+    suspend fun getById(songId: Long): SongEntity?
+
+    @Query("SELECT * FROM songs WHERE content_uri = :contentUri LIMIT 1")
+    suspend fun getByContentUri(contentUri: String): SongEntity?
+
+    @Query("SELECT * FROM songs")
+    suspend fun getAllSnapshot(): List<SongEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(songs: List<SongEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(song: SongEntity): Long
+
+    @Query("UPDATE songs SET is_favorite = NOT is_favorite WHERE id = :songId")
+    suspend fun toggleFavorite(songId: Long)
+
+    @Query("UPDATE songs SET is_favorite = :favorite WHERE id IN (:songIds)")
+    suspend fun setFavorite(songIds: List<Long>, favorite: Boolean)
+
+    @Query("UPDATE songs SET rating = :rating WHERE id = :songId")
+    suspend fun setRating(songId: Long, rating: Int)
+
+    @Query("UPDATE songs SET play_count = play_count + 1, last_played_ms = :playedAtMs WHERE id = :songId")
+    suspend fun incrementPlayCount(songId: Long, playedAtMs: Long)
+
+    @Query("DELETE FROM songs WHERE id IN (:songIds)")
+    suspend fun deleteByIds(songIds: List<Long>): Int
+
+    @Query("DELETE FROM songs WHERE content_uri NOT IN (:validUris)")
+    suspend fun deleteMissingByUris(validUris: List<String>): Int
+
+    @Query("DELETE FROM songs")
+    suspend fun clearAll()
+
+    @Query("SELECT COUNT(*) FROM songs")
+    fun observeSongCount(): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(file_size_bytes), 0) FROM songs")
+    fun observeTotalStorageBytes(): Flow<Long>
+
+    @Transaction
+    suspend fun replaceAll(songs: List<SongEntity>) {
+        clearAll()
+        upsertAll(songs)
+    }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Yaazh</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_favorites">Favorites</string>
+    <string name="shortcut_recently_played">Recently Played</string>
+    <string name="widget_compact_name">Yaazh Compact Player</string>
+    <string name="widget_large_name">Yaazh Large Player</string>
+</resources>
