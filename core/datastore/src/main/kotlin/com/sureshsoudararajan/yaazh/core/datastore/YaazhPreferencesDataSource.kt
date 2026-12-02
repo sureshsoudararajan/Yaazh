@@ -90,6 +90,8 @@ class YaazhPreferencesDataSource @Inject constructor(
         val HEADSET_BEHAVIOR = stringPreferencesKey("headset_behavior")
         val SHAKE_TO_SKIP = booleanPreferencesKey("shake_to_skip")
         val LYRIC_FONT_SIZE_SP = intPreferencesKey("lyric_font_size_sp")
+        val FETCH_LYRICS_ONLINE = booleanPreferencesKey("fetch_lyrics_online")
+        val PREFER_SYNCED_LYRICS = booleanPreferencesKey("prefer_synced_lyrics")
         val AUTO_SCAN_ON_STARTUP = booleanPreferencesKey("auto_scan_on_startup")
         val LARGE_FILE_THRESHOLD_MB = intPreferencesKey("large_file_threshold_mb")
 
@@ -156,6 +158,8 @@ class YaazhPreferencesDataSource @Inject constructor(
             headsetBehavior = enumOrDefault(prefs[Keys.HEADSET_BEHAVIOR], HeadsetBehavior.PAUSE_ON_UNPLUG),
             shakeToSkipEnabled = prefs[Keys.SHAKE_TO_SKIP] ?: false,
             lyricFontSizeSp = (prefs[Keys.LYRIC_FONT_SIZE_SP] ?: 18).coerceIn(12, 32),
+            fetchLyricsOnline = prefs[Keys.FETCH_LYRICS_ONLINE] ?: true,
+            preferSyncedLyrics = prefs[Keys.PREFER_SYNCED_LYRICS] ?: true,
             autoScanOnStartup = prefs[Keys.AUTO_SCAN_ON_STARTUP] ?: true,
             largeFileThresholdMb = (prefs[Keys.LARGE_FILE_THRESHOLD_MB] ?: 25).coerceIn(5, 500),
         )
@@ -253,6 +257,8 @@ class YaazhPreferencesDataSource @Inject constructor(
                 headsetBehavior = enumOrDefault(prefs[Keys.HEADSET_BEHAVIOR], HeadsetBehavior.PAUSE_ON_UNPLUG),
                 shakeToSkipEnabled = prefs[Keys.SHAKE_TO_SKIP] ?: false,
                 lyricFontSizeSp = prefs[Keys.LYRIC_FONT_SIZE_SP] ?: 18,
+                fetchLyricsOnline = prefs[Keys.FETCH_LYRICS_ONLINE] ?: true,
+                preferSyncedLyrics = prefs[Keys.PREFER_SYNCED_LYRICS] ?: true,
                 autoScanOnStartup = prefs[Keys.AUTO_SCAN_ON_STARTUP] ?: true,
                 largeFileThresholdMb = prefs[Keys.LARGE_FILE_THRESHOLD_MB] ?: 25,
             )
@@ -270,6 +276,8 @@ class YaazhPreferencesDataSource @Inject constructor(
             prefs[Keys.HEADSET_BEHAVIOR] = updated.headsetBehavior.name
             prefs[Keys.SHAKE_TO_SKIP] = updated.shakeToSkipEnabled
             prefs[Keys.LYRIC_FONT_SIZE_SP] = updated.lyricFontSizeSp.coerceIn(12, 32)
+            prefs[Keys.FETCH_LYRICS_ONLINE] = updated.fetchLyricsOnline
+            prefs[Keys.PREFER_SYNCED_LYRICS] = updated.preferSyncedLyrics
             prefs[Keys.AUTO_SCAN_ON_STARTUP] = updated.autoScanOnStartup
             prefs[Keys.LARGE_FILE_THRESHOLD_MB] = updated.largeFileThresholdMb.coerceIn(5, 500)
         }

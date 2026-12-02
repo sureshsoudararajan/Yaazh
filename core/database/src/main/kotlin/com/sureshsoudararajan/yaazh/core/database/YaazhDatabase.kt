@@ -4,14 +4,17 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.sureshsoudararajan.yaazh.core.database.dao.EqualizerPresetDao
+import com.sureshsoudararajan.yaazh.core.database.dao.LyricsCacheDao
 import com.sureshsoudararajan.yaazh.core.database.dao.LyricsDao
 import com.sureshsoudararajan.yaazh.core.database.dao.PlaybackHistoryDao
 import com.sureshsoudararajan.yaazh.core.database.dao.PlaylistDao
 import com.sureshsoudararajan.yaazh.core.database.dao.SearchHistoryDao
 import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
 import com.sureshsoudararajan.yaazh.core.database.entity.EqualizerPresetEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.LyricsCacheEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.LyricsEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
@@ -42,9 +45,10 @@ import javax.inject.Singleton
         PlaybackHistoryEntity::class,
         EqualizerPresetEntity::class,
         LyricsEntity::class,
+        LyricsCacheEntity::class,
         SearchHistoryEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class YaazhDatabase : RoomDatabase() {
@@ -53,7 +57,32 @@ abstract class YaazhDatabase : RoomDatabase() {
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
     abstract fun equalizerPresetDao(): EqualizerPresetDao
     abstract fun lyricsDao(): LyricsDao
+    abstract fun lyricsCacheDao(): LyricsCacheDao
     abstract fun searchHistoryDao(): SearchHistoryDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyrics_cache` (
+                        `cache_key` TEXT NOT NULL,
+                        `song_id` INTEGER NOT NULL,
+                        `file_uri_or_path` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `lrclib_id` INTEGER,
+                        `synced` INTEGER NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `instrumental` INTEGER NOT NULL,
+                        `fetched_at` INTEGER NOT NULL,
+                        `expires_at` INTEGER,
+                        PRIMARY KEY(`cache_key`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+    }
 }
 
 @Module
@@ -68,6 +97,7 @@ object DatabaseModule {
             YaazhDatabase::class.java,
             "yaazh_library.db",
         )
+            .addMigrations(YaazhDatabase.MIGRATION_1_2)
             .addCallback(
                 object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
@@ -103,6 +133,9 @@ object DatabaseModule {
 
     @Provides
     fun provideLyricsDao(db: YaazhDatabase): LyricsDao = db.lyricsDao()
+
+    @Provides
+    fun provideLyricsCacheDao(db: YaazhDatabase): LyricsCacheDao = db.lyricsCacheDao()
 
     @Provides
     fun provideSearchHistoryDao(db: YaazhDatabase): SearchHistoryDao = db.searchHistoryDao()

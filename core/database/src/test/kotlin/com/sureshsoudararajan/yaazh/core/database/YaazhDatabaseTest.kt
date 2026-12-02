@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.sureshsoudararajan.yaazh.core.database.entity.LyricsCacheEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import kotlinx.coroutines.flow.first
@@ -92,5 +93,29 @@ class YaazhDatabaseTest {
         val afterDelete = playlistDao.observePlaylistSongs(playlistId).first()
         assertEquals(1, afterDelete.size)
         assertTrue(afterDelete.first().title == "Track One")
+    }
+
+    @Test
+    fun `lyrics cache stores negative and positive entries and clears cleanly`() = runBlocking {
+        val dao = db.lyricsCacheDao()
+        val now = 1_700_000_000_000L
+        dao.upsert(
+            LyricsCacheEntity(
+                cacheKey = "k1",
+                songId = 42L,
+                fileUriOrPath = "content://media/42",
+                source = "negative",
+                synced = false,
+                content = "",
+                instrumental = false,
+                fetchedAt = now,
+                expiresAt = now + 7 * 86_400_000L,
+            ),
+        )
+        val stored = dao.getByKey("k1")
+        assertEquals("negative", stored?.source)
+        dao.upsert(stored!!.copy(source = "manual", content = "[00:01.00]La", synced = true, expiresAt = null))
+        assertEquals("manual", dao.getManualForSong(42L)?.source)
+        assertEquals(1, dao.clearAll())
     }
 }

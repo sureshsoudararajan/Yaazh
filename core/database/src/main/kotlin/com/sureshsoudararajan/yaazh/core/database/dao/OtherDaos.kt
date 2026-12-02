@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.sureshsoudararajan.yaazh.core.database.entity.EqualizerPresetEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.LyricsCacheEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.LyricsEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
@@ -127,6 +128,36 @@ interface LyricsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: LyricsEntity)
+
+    @Query("DELETE FROM lyrics WHERE song_id = :songId")
+    suspend fun deleteForSong(songId: Long)
+
+    @Query("DELETE FROM lyrics")
+    suspend fun clearAll()
+}
+
+@Dao
+interface LyricsCacheDao {
+    @Query("SELECT * FROM lyrics_cache WHERE cache_key = :cacheKey LIMIT 1")
+    suspend fun getByKey(cacheKey: String): LyricsCacheEntity?
+
+    @Query("SELECT * FROM lyrics_cache WHERE song_id = :songId AND source = 'manual' LIMIT 1")
+    suspend fun getManualForSong(songId: Long): LyricsCacheEntity?
+
+    @Query("SELECT * FROM lyrics_cache WHERE song_id = :songId LIMIT 1")
+    suspend fun getForSongId(songId: Long): LyricsCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LyricsCacheEntity)
+
+    @Query("DELETE FROM lyrics_cache WHERE cache_key = :cacheKey")
+    suspend fun deleteByKey(cacheKey: String)
+
+    @Query("DELETE FROM lyrics_cache WHERE song_id = :songId AND source != 'manual'")
+    suspend fun deleteNonManualForSong(songId: Long)
+
+    @Query("DELETE FROM lyrics_cache")
+    suspend fun clearAll(): Int
 }
 
 @Dao

@@ -163,6 +163,20 @@ data class LyricsEntity(
     @ColumnInfo(name = "updated_at_ms") val updatedAtMs: Long,
 )
 
+@Entity(tableName = "lyrics_cache")
+data class LyricsCacheEntity(
+    @PrimaryKey @ColumnInfo(name = "cache_key") val cacheKey: String,
+    @ColumnInfo(name = "song_id") val songId: Long,
+    @ColumnInfo(name = "file_uri_or_path") val fileUriOrPath: String,
+    @ColumnInfo(name = "source") val source: String,
+    @ColumnInfo(name = "lrclib_id") val lrclibId: Long? = null,
+    @ColumnInfo(name = "synced") val synced: Boolean = false,
+    @ColumnInfo(name = "content") val content: String = "",
+    @ColumnInfo(name = "instrumental") val instrumental: Boolean = false,
+    @ColumnInfo(name = "fetched_at") val fetchedAt: Long = 0L,
+    @ColumnInfo(name = "expires_at") val expiresAt: Long? = null,
+)
+
 @Entity(tableName = "search_history")
 data class SearchHistoryEntity(
     @PrimaryKey @ColumnInfo(name = "query") val query: String,

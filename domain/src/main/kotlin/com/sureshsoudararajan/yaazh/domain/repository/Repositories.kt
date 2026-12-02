@@ -9,7 +9,9 @@ import com.sureshsoudararajan.yaazh.core.model.DecoderDiagnostics
 import com.sureshsoudararajan.yaazh.core.model.EqualizerPreset
 import com.sureshsoudararajan.yaazh.core.model.FolderItem
 import com.sureshsoudararajan.yaazh.core.model.Genre
+import com.sureshsoudararajan.yaazh.core.model.LyricsBatchProgress
 import com.sureshsoudararajan.yaazh.core.model.LyricsData
+import com.sureshsoudararajan.yaazh.core.model.LyricsSearchCandidate
 import com.sureshsoudararajan.yaazh.core.model.MetadataEditRequest
 import com.sureshsoudararajan.yaazh.core.model.PlaybackPreferences
 import com.sureshsoudararajan.yaazh.core.model.PlaybackState
@@ -153,11 +155,49 @@ data class SearchResults(
     val playlists: List<Playlist> = emptyList(),
 )
 
+data class LyricsQuery(
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    val durationSec: Int = 0,
+    val featuredArtists: List<String> = emptyList(),
+    val freeTextFallbackQuery: String = "",
+)
+
+sealed interface LyricsProviderResult {
+    data class Found(val candidate: LyricsSearchCandidate) : LyricsProviderResult
+    data object NotFound : LyricsProviderResult
+    data class NetworkError(val message: String, val cause: Throwable? = null) : LyricsProviderResult
+}
+
+/**
+ * Pluggable online lyrics provider contract.
+ */
+interface LyricsProvider {
+    val providerId: String
+    suspend fun fetchByTags(query: LyricsQuery): LyricsProviderResult
+    suspend fun search(query: LyricsQuery): List<LyricsSearchCandidate>
+}
+
 interface LyricsRepository {
     suspend fun loadLyricsForSong(song: Song): LyricsData?
+    suspend fun refreshLyricsForSong(song: Song): AppResult<LyricsData>
     suspend fun importLrcFile(songId: Long, uriString: String): AppResult<LyricsData>
     suspend fun saveManualLyrics(songId: Long, rawText: String): AppResult<LyricsData>
+    suspend fun searchOnlineLyrics(
+        song: Song,
+        titleQuery: String,
+        artistQuery: String,
+    ): AppResult<List<LyricsSearchCandidate>>
+    suspend fun saveManualCandidate(song: Song, candidate: LyricsSearchCandidate): AppResult<LyricsData>
     suspend fun fetchOnlineLyrics(song: Song, customQuery: String? = null): AppResult<LyricsData>
+    suspend fun prefetchForSong(song: Song)
+    suspend fun clearLyricsCache(): Int
+    fun observeBatchProgress(): Flow<LyricsBatchProgress>
+    fun startBatchFetch()
+    fun pauseBatchFetch()
+    fun resumeBatchFetch()
+    fun cancelBatchFetch()
 }
 
 interface MetadataRepository {

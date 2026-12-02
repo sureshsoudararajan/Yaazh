@@ -3,9 +3,35 @@ package com.sureshsoudararajan.yaazh.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class LyricWordSpan(
+    val timestampMs: Long,
+    val text: String,
+)
+
+@Serializable
 data class LyricLine(
     val timestampMs: Long,
     val text: String,
+    val words: List<LyricWordSpan> = emptyList(),
+)
+
+@Serializable
+enum class LyricsSourceType {
+    EMBEDDED,
+    LOCAL_LRC,
+    LRCLIB,
+    MANUAL,
+    NONE,
+}
+
+@Serializable
+data class LyricsMetadata(
+    val artist: String? = null,
+    val title: String? = null,
+    val album: String? = null,
+    val author: String? = null,
+    val length: String? = null,
+    val offsetMs: Long = 0L,
 )
 
 @Serializable
@@ -15,6 +41,38 @@ data class LyricsData(
     val lines: List<LyricLine>,
     val rawText: String,
     val sourceLabel: String = "",
+    val sourceType: LyricsSourceType = LyricsSourceType.NONE,
+    val isInstrumental: Boolean = false,
+    val isFromCache: Boolean = false,
+    val isNotFound: Boolean = false,
+    val isOfflineBlocked: Boolean = false,
+    val metadata: LyricsMetadata = LyricsMetadata(),
+    val skippedBadLines: Int = 0,
+)
+
+@Serializable
+data class LyricsSearchCandidate(
+    val id: Long,
+    val trackName: String,
+    val artistName: String,
+    val albumName: String,
+    val durationSec: Double,
+    val isSynced: Boolean,
+    val isInstrumental: Boolean,
+    val plainLyrics: String?,
+    val syncedLyrics: String?,
+    val matchScore: Double = 0.0,
+)
+
+@Serializable
+data class LyricsBatchProgress(
+    val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
+    val processed: Int = 0,
+    val total: Int = 0,
+    val found: Int = 0,
+    val failed: Int = 0,
+    val currentTitle: String = "",
 )
 
 @Serializable
@@ -56,6 +114,8 @@ data class PlaybackPreferences(
     val headsetBehavior: HeadsetBehavior = HeadsetBehavior.PAUSE_ON_UNPLUG,
     val shakeToSkipEnabled: Boolean = false,
     val lyricFontSizeSp: Int = 18,
+    val fetchLyricsOnline: Boolean = true,
+    val preferSyncedLyrics: Boolean = true,
     val autoScanOnStartup: Boolean = true,
     val largeFileThresholdMb: Int = 25,
 )
