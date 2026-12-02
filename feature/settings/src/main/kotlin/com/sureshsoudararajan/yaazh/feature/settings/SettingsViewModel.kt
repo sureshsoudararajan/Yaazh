@@ -15,6 +15,7 @@ import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
 import com.sureshsoudararajan.yaazh.core.model.HomeSection
 import com.sureshsoudararajan.yaazh.core.model.LibraryCategory
 import com.sureshsoudararajan.yaazh.core.model.ListDensity
+import com.sureshsoudararajan.yaazh.core.model.LyricsBatchProgress
 import com.sureshsoudararajan.yaazh.core.model.NowPlayingLayout
 import com.sureshsoudararajan.yaazh.core.model.PlaybackPreferences
 import com.sureshsoudararajan.yaazh.core.model.PlaybackStats
@@ -23,6 +24,7 @@ import com.sureshsoudararajan.yaazh.core.model.ThemeMode
 import com.sureshsoudararajan.yaazh.core.model.ThemePreset
 import com.sureshsoudararajan.yaazh.core.model.WidgetThemeStyle
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -43,6 +45,7 @@ data class SettingsUiState(
     val diagnostics: DecoderDiagnostics? = null,
     val stats: PlaybackStats = PlaybackStats(),
     val cacheSizeBytes: Long = 0L,
+    val lyricsBatchProgress: LyricsBatchProgress = LyricsBatchProgress(),
     val statusMessage: String? = null,
 )
 
@@ -52,13 +55,18 @@ class SettingsViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     playbackRepository: PlaybackRepository,
     private val libraryRepository: LibraryRepository,
+    private val lyricsRepository: LyricsRepository,
     private val dispatchers: DispatcherProvider,
 ) : ViewModel() {
 
     private val cacheSizeFlow = MutableStateFlow(0L)
     private val statusMessageFlow = MutableStateFlow<String?>(null)
 
-    private val metaFlow = combine(cacheSizeFlow, statusMessageFlow) { cache, msg -> cache to msg }
+    private val metaFlow = combine(
+        cacheSizeFlow,
+        statusMessageFlow,
+        lyricsRepository.observeBatchProgress(),
+    ) { cache, msg, batch -> Triple(cache, msg, batch) }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.appearancePreferences,
@@ -66,13 +74,14 @@ class SettingsViewModel @Inject constructor(
         playbackRepository.decoderDiagnostics,
         libraryRepository.observePlaybackStats(),
         metaFlow,
-    ) { appearance, playback, diagnostics, stats, (cacheBytes, msg) ->
+    ) { appearance, playback, diagnostics, stats, (cacheBytes, msg, batch) ->
         SettingsUiState(
             appearance = appearance,
             playback = playback,
             diagnostics = diagnostics,
             stats = stats,
             cacheSizeBytes = cacheBytes,
+            lyricsBatchProgress = batch,
             statusMessage = msg,
         )
     }.stateIn(
@@ -323,6 +332,30 @@ class SettingsViewModel @Inject constructor(
     fun clearStatusMessage() {
         statusMessageFlow.value = null
     }
+
+    fun setFetchLyricsOnline(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlaybackPreferences { it.copy(fetchLyricsOnline = enabled) }
+        }
+    }
+
+    fun setPreferSyncedLyrics(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlaybackPreferences { it.copy(preferSyncedLyrics = enabled) }
+        }
+    }
+
+    fun clearLyricsCache() {
+        viewModelScope.launch {
+            val cleared = lyricsRepository.clearLyricsCache()
+            statusMessageFlow.value = "Lyrics cache cleared ($cleared entries)"
+        }
+    }
+
+    fun startBatchLyricsFetch() = lyricsRepository.startBatchFetch()
+    fun pauseBatchLyricsFetch() = lyricsRepository.pauseBatchFetch()
+    fun resumeBatchLyricsFetch() = lyricsRepository.resumeBatchFetch()
+    fun cancelBatchLyricsFetch() = lyricsRepository.cancelBatchFetch()
 
     private fun calculateDirSize(dir: File?): Long {
         if (dir == null || !dir.exists()) return 0L

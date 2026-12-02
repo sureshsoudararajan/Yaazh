@@ -41,12 +41,15 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -85,6 +88,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -92,6 +96,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,7 +108,9 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.sureshsoudararajan.yaazh.core.common.Formatters
 import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
+import com.sureshsoudararajan.yaazh.core.model.LyricLine
 import com.sureshsoudararajan.yaazh.core.model.LyricsData
+import com.sureshsoudararajan.yaazh.core.model.LyricsSearchCandidate
 import com.sureshsoudararajan.yaazh.core.model.NowPlayingLayout
 import com.sureshsoudararajan.yaazh.core.model.ProgressBarStyle
 import com.sureshsoudararajan.yaazh.core.model.RepeatMode
@@ -111,6 +118,7 @@ import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.ui.components.EmptyStateCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhArtwork
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -265,9 +273,12 @@ fun NowPlayingRoute(
                 )
             } else if (fullScreenLyrics) {
                 LyricsPanel(
-                    songFileName = song.fileName,
+                    song = song,
                     lyrics = state.lyrics,
                     isFetchingOnline = state.isFetchingLyrics,
+                    manualResults = state.manualSearchResults,
+                    isManualSearching = state.isManualSearching,
+                    manualSearchError = state.manualSearchError,
                     positionMs = playback.positionMs,
                     fontSizeSp = state.playbackPrefs.lyricFontSizeSp,
                     isFullScreen = true,
@@ -275,7 +286,10 @@ fun NowPlayingRoute(
                     onFontSizeChange = viewModel::setLyricFontSize,
                     onImportLrc = viewModel::importLrcFile,
                     onSaveManual = viewModel::saveManualLyrics,
-                    onFetchOnline = viewModel::fetchOnlineLyrics,
+                    onRefreshLyrics = viewModel::refreshCurrentLyrics,
+                    onManualSearch = viewModel::searchLyricsManually,
+                    onSelectCandidate = viewModel::selectManualCandidate,
+                    onClearManualSearch = viewModel::clearManualSearch,
                     onSeekTo = viewModel::seekTo,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -325,9 +339,12 @@ fun NowPlayingRoute(
     if (showLyricsSheet && song != null) {
         ModalBottomSheet(onDismissRequest = { showLyricsSheet = false }) {
             LyricsPanel(
-                songFileName = song.fileName,
+                song = song,
                 lyrics = state.lyrics,
                 isFetchingOnline = state.isFetchingLyrics,
+                manualResults = state.manualSearchResults,
+                isManualSearching = state.isManualSearching,
+                manualSearchError = state.manualSearchError,
                 positionMs = playback.positionMs,
                 fontSizeSp = state.playbackPrefs.lyricFontSizeSp,
                 isFullScreen = false,
@@ -338,7 +355,10 @@ fun NowPlayingRoute(
                 onFontSizeChange = viewModel::setLyricFontSize,
                 onImportLrc = viewModel::importLrcFile,
                 onSaveManual = viewModel::saveManualLyrics,
-                onFetchOnline = viewModel::fetchOnlineLyrics,
+                onRefreshLyrics = viewModel::refreshCurrentLyrics,
+                onManualSearch = viewModel::searchLyricsManually,
+                onSelectCandidate = viewModel::selectManualCandidate,
+                onClearManualSearch = viewModel::clearManualSearch,
                 onSeekTo = viewModel::seekTo,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -695,11 +715,31 @@ private fun QueueBottomSheet(
     }
 }
 
+private fun binarySearchLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
+    if (lines.isEmpty() || positionMs < lines.first().timestampMs) return -1
+    var low = 0
+    var high = lines.lastIndex
+    var result = -1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (lines[mid].timestampMs <= positionMs) {
+            result = mid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return result
+}
+
 @Composable
 private fun LyricsPanel(
-    songFileName: String,
+    song: Song,
     lyrics: LyricsData?,
     isFetchingOnline: Boolean,
+    manualResults: List<LyricsSearchCandidate>,
+    isManualSearching: Boolean,
+    manualSearchError: String?,
     positionMs: Long,
     fontSizeSp: Int,
     isFullScreen: Boolean,
@@ -707,19 +747,24 @@ private fun LyricsPanel(
     onFontSizeChange: (Int) -> Unit,
     onImportLrc: (String) -> Unit,
     onSaveManual: (String) -> Unit,
-    onFetchOnline: (String?) -> Unit,
+    onRefreshLyrics: () -> Unit,
+    onManualSearch: (String, String) -> Unit,
+    onSelectCandidate: (LyricsSearchCandidate) -> Unit,
+    onClearManualSearch: () -> Unit,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
-    var showOnlineSearchDialog by remember { mutableStateOf(false) }
-    var onlineQueryInput by remember(songFileName) {
+    var showManualSearchDialog by remember { mutableStateOf(false) }
+    var searchTitleInput by remember(song.id) {
         mutableStateOf(
-            songFileName
-                .substringBeforeLast('/')
-                .substringBeforeLast('.')
-                .replace('_', ' ')
-                .trim(),
+            song.title.takeIf { it.isNotBlank() && !it.equals("Unknown Title", true) }
+                ?: song.fileName.substringBeforeLast('.').replace('_', ' ').trim(),
+        )
+    }
+    var searchArtistInput by remember(song.id) {
+        mutableStateOf(
+            song.artist.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", true) }.orEmpty(),
         )
     }
     var editedText by remember(lyrics) { mutableStateOf(lyrics?.rawText.orEmpty()) }
@@ -728,21 +773,36 @@ private fun LyricsPanel(
     }
 
     val listState = rememberLazyListState()
+    var autoScrollPaused by remember(song.id, lyrics) { mutableStateOf(false) }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling ->
+                if (scrolling) {
+                    autoScrollPaused = true
+                }
+            }
+    }
+    LaunchedEffect(autoScrollPaused) {
+        if (autoScrollPaused) {
+            delay(4_000L)
+            autoScrollPaused = false
+        }
+    }
+
     val activeIndex = remember(lyrics, positionMs) {
         if (lyrics != null && lyrics.isSynchronized) {
-            var active = -1
-            for (i in lyrics.lines.indices) {
-                if (lyrics.lines[i].timestampMs <= positionMs) active = i else break
-            }
-            active
+            binarySearchLyricIndex(lyrics.lines, positionMs)
         } else {
             -1
         }
     }
 
-    LaunchedEffect(activeIndex) {
-        if (activeIndex >= 0) {
-            runCatching { listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0)) }
+    LaunchedEffect(activeIndex, autoScrollPaused) {
+        if (activeIndex >= 0 && !autoScrollPaused) {
+            val viewportHeight = listState.layoutInfo.viewportSize.height
+            val centerOffset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
+            runCatching { listState.animateScrollToItem(activeIndex, scrollOffset = centerOffset) }
         }
     }
 
@@ -771,46 +831,49 @@ private fun LyricsPanel(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = { onFontSizeChange(fontSizeSp - 2) },
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(Icons.Rounded.Remove, contentDescription = "Decrease font size")
                 }
-                Text(
-                    text = "${fontSizeSp}",
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                Text(text = "$fontSizeSp", style = MaterialTheme.typography.labelMedium)
                 IconButton(
                     onClick = { onFontSizeChange(fontSizeSp + 2) },
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Increase font size")
                 }
                 IconButton(
-                    onClick = { showOnlineSearchDialog = true },
+                    onClick = onRefreshLyrics,
                     enabled = !isFetchingOnline,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     if (isFetchingOnline) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = "Get online lyrics")
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh lyrics")
                     }
                 }
                 IconButton(
+                    onClick = { showManualSearchDialog = true },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Search lyrics manually")
+                }
+                IconButton(
                     onClick = { lrcPicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = "Import .LRC file")
                 }
                 IconButton(
                     onClick = { showEditDialog = true },
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = "Edit lyrics")
                 }
                 IconButton(
                     onClick = onToggleFullScreen,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = if (isFullScreen) Icons.Rounded.Close else Icons.Rounded.Fullscreen,
@@ -822,102 +885,212 @@ private fun LyricsPanel(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (lyrics == null || lyrics.lines.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "No offline lyrics found for this track.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = { onFetchOnline(null) },
-                        enabled = !isFetchingOnline,
-                    ) {
-                        if (isFetchingOnline) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Searching…")
-                        } else {
-                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Get Lyrics")
-                        }
-                    }
-                    OutlinedButton(onClick = { lrcPicker.launch(arrayOf("*/*")) }) {
-                        Text("Import .LRC")
-                    }
-                    OutlinedButton(onClick = { showEditDialog = true }) {
-                        Text("Add")
+        when {
+            isFetchingOnline && (lyrics == null || lyrics.lines.isEmpty()) -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Finding lyrics…", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+
+            lyrics?.isInstrumental == true -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("Instrumental", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Marked as instrumental on LRCLIB.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedButton(onClick = { showManualSearchDialog = true }) {
+                        Text("Search manually")
                     }
                 }
             }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                itemsIndexed(lyrics.lines) { idx, line ->
-                    val active = idx == activeIndex
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = lyrics.isSynchronized) { onSeekTo(line.timestampMs) },
-                    ) {
-                        Text(
-                            text = line.text,
-                            fontSize = fontSizeSp.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
+
+            lyrics == null || lyrics.isNotFound || lyrics.lines.isEmpty() -> {
+                val offlineMsg = lyrics?.isOfflineBlocked == true
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = if (offlineMsg) {
+                            "Offline or online lyrics disabled."
+                        } else {
+                            "No lyrics found for this track."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { showManualSearchDialog = true }) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Search manually")
+                        }
+                        OutlinedButton(onClick = { lrcPicker.launch(arrayOf("*/*")) }) {
+                            Text("Import .LRC")
+                        }
+                        OutlinedButton(onClick = { showEditDialog = true }) {
+                            Text("Add")
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                if (autoScrollPaused && lyrics.isSynchronized) {
+                    AssistChip(
+                        onClick = { autoScrollPaused = false },
+                        label = { Text("Sync paused — tap to center") },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    itemsIndexed(lyrics.lines) { idx, line ->
+                        val active = lyrics.isSynchronized && idx == activeIndex
+                        val displayLine = line.text.ifBlank { "♪" }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = lyrics.isSynchronized) {
+                                    autoScrollPaused = false
+                                    onSeekTo(line.timestampMs)
+                                },
+                        ) {
+                            Text(
+                                text = displayLine,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = fontSizeSp.sp,
+                                    lineHeight = (fontSizeSp + 8).sp,
+                                    textDirection = TextDirection.Content,
+                                ),
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    if (showOnlineSearchDialog) {
+    if (showManualSearchDialog) {
         AlertDialog(
-            onDismissRequest = { showOnlineSearchDialog = false },
-            title = { Text("Get Lyrics Online (LRCLIB)") },
+            onDismissRequest = {
+                showManualSearchDialog = false
+                onClearManualSearch()
+            },
+            title = { Text("Search Lyrics Manually") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Searches LRCLIB using your file name (saved offline after download):",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     OutlinedTextField(
-                        value = onlineQueryInput,
-                        onValueChange = { onlineQueryInput = it },
-                        label = { Text("Song / File name query") },
+                        value = searchTitleInput,
+                        onValueChange = { searchTitleInput = it },
+                        label = { Text("Track title") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = searchArtistInput,
+                        onValueChange = { searchArtistInput = it },
+                        label = { Text("Artist") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FilledTonalButton(
+                        onClick = { onManualSearch(searchTitleInput, searchArtistInput) },
+                        enabled = !isManualSearching,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (isManualSearching) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Searching LRCLIB…")
+                        } else {
+                            Text("Search LRCLIB")
+                        }
+                    }
+                    manualSearchError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    if (manualResults.isNotEmpty()) {
+                        LazyColumn(modifier = Modifier.height(220.dp)) {
+                            itemsIndexed(manualResults) { _, cand ->
+                                ListItem(
+                                    modifier = Modifier.clickable {
+                                        onSelectCandidate(cand)
+                                        showManualSearchDialog = false
+                                    },
+                                    headlineContent = {
+                                        Text(cand.trackName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        val durText = Formatters.formatDuration((cand.durationSec * 1000).toLong())
+                                        val albumPart = cand.albumName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                                        Text("${cand.artistName}$albumPart • $durText", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    trailingContent = {
+                                        val badge = when {
+                                            cand.isInstrumental -> "Instrumental"
+                                            cand.isSynced -> "Synced"
+                                            else -> "Plain"
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (cand.isSynced) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        ) {
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onFetchOnline(onlineQueryInput)
-                        showOnlineSearchDialog = false
+                        showManualSearchDialog = false
+                        onClearManualSearch()
                     },
                 ) {
-                    Text("Search & Fetch")
+                    Text("Close")
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showOnlineSearchDialog = false }) { Text("Cancel") }
             },
         )
     }

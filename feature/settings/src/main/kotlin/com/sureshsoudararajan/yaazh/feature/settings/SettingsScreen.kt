@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -32,6 +33,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -245,6 +247,90 @@ fun SettingsRoute(
                                     onClick = { viewModel.setHeadsetBehavior(behavior) },
                                     label = { Text(behavior.name.replace('_', ' ')) },
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3b. Lyrics Card (LRCLIB online toggle, prefer synced, cache clear, batch job)
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Lyrics & LRCLIB",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        SettingSwitchRow(
+                            title = "Fetch Lyrics Online (LRCLIB)",
+                            checked = state.playback.fetchLyricsOnline,
+                            onCheckedChange = viewModel::setFetchLyricsOnline,
+                        )
+                        Text(
+                            text = "Privacy: title, artist, album, and duration are sent to lrclib.net only when no embedded tag or local .lrc file exists.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        SettingSwitchRow(
+                            title = "Prefer Synced Lyrics (.LRC)",
+                            checked = state.playback.preferSyncedLyrics,
+                            onCheckedChange = viewModel::setPreferSyncedLyrics,
+                        )
+                        val batch = state.lyricsBatchProgress
+                        if (batch.isRunning) {
+                            LinearProgressIndicator(
+                                progress = { if (batch.total > 0) batch.processed.toFloat() / batch.total else 0f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = "${batch.processed}/${batch.total} (${batch.found} found): ${batch.currentTitle}",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (batch.isPaused) viewModel.resumeBatchLyricsFetch() else viewModel.pauseBatchLyricsFetch()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(if (batch.isPaused) "Resume" else "Pause")
+                                }
+                                OutlinedButton(
+                                    onClick = viewModel::cancelBatchLyricsFetch,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = viewModel::clearLyricsCache,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Clear Lyrics Cache")
+                                }
+                                if (state.playback.fetchLyricsOnline) {
+                                    OutlinedButton(
+                                        onClick = viewModel::startBatchLyricsFetch,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Fetch Library Lyrics")
+                                    }
+                                }
                             }
                         }
                     }

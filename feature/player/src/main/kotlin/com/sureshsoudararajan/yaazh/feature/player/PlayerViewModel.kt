@@ -6,6 +6,7 @@ import com.sureshsoudararajan.yaazh.core.common.AppResult
 import com.sureshsoudararajan.yaazh.core.model.AppearancePreferences
 import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
 import com.sureshsoudararajan.yaazh.core.model.LyricsData
+import com.sureshsoudararajan.yaazh.core.model.LyricsSearchCandidate
 import com.sureshsoudararajan.yaazh.core.model.MetadataEditRequest
 import com.sureshsoudararajan.yaazh.core.model.PlaybackPreferences
 import com.sureshsoudararajan.yaazh.core.model.PlaybackState
@@ -19,11 +20,14 @@ import com.sureshsoudararajan.yaazh.domain.repository.PlaylistRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -36,6 +40,9 @@ data class PlayerUiState(
     val playbackPrefs: PlaybackPreferences = PlaybackPreferences(),
     val lyrics: LyricsData? = null,
     val isFetchingLyrics: Boolean = false,
+    val manualSearchResults: List<LyricsSearchCandidate> = emptyList(),
+    val isManualSearching: Boolean = false,
+    val manualSearchError: String? = null,
     val metadataDraft: MetadataEditRequest? = null,
     val statusMessage: String? = null,
 )
@@ -52,6 +59,9 @@ class PlayerViewModel @Inject constructor(
 
     private val lyricsFlow = MutableStateFlow<LyricsData?>(null)
     private val isFetchingLyricsFlow = MutableStateFlow(false)
+    private val manualSearchResultsFlow = MutableStateFlow<List<LyricsSearchCandidate>>(emptyList())
+    private val isManualSearchingFlow = MutableStateFlow(false)
+    private val manualSearchErrorFlow = MutableStateFlow<String?>(null)
     private val metadataDraftFlow = MutableStateFlow<MetadataEditRequest?>(null)
     private val statusMessageFlow = MutableStateFlow<String?>(null)
 
@@ -60,8 +70,27 @@ class PlayerViewModel @Inject constructor(
             playbackRepository.playbackState
                 .map { it.currentSong }
                 .distinctUntilChanged { old, new -> old?.id == new?.id }
-                .collect { song ->
-                    lyricsFlow.value = song?.let { lyricsRepository.loadLyricsForSong(it) }
+                .collectLatest { song ->
+                    manualSearchResultsFlow.value = emptyList()
+                    manualSearchErrorFlow.value = null
+                    if (song == null) {
+                        lyricsFlow.value = null
+                        isFetchingLyricsFlow.value = false
+                        return@collectLatest
+                    }
+                    isFetchingLyricsFlow.value = true
+                    try {
+                        delay(200L) // Debounce rapid next/prev skipping
+                        lyricsFlow.value = lyricsRepository.loadLyricsForSong(song)
+                    } finally {
+                        isFetchingLyricsFlow.value = false
+                    }
+                    // Prefetch at most the next track in queue
+                    val curState = playbackRepository.playbackState.first()
+                    val nextSong = curState.queue.getOrNull(curState.currentIndex + 1)
+                    if (nextSong != null && nextSong.id != song.id) {
+                        launch { runCatching { lyricsRepository.prefetchForSong(nextSong) } }
+                    }
                 }
         }
     }
@@ -83,13 +112,22 @@ class PlayerViewModel @Inject constructor(
         }
     }.flowOn(Dispatchers.Default)
 
+    private val manualSearchFlow = combine(
+        manualSearchResultsFlow,
+        isManualSearchingFlow,
+        manualSearchErrorFlow,
+    ) { results, searching, err ->
+        Triple(results, searching, err)
+    }
+
     private val lyricsAndFlagsFlow = combine(
         lyricsFlow,
         isFetchingLyricsFlow,
+        manualSearchFlow,
         metadataDraftFlow,
         statusMessageFlow,
-    ) { lyrics, fetching, draft, msg ->
-        LyricsPanelState(lyrics, fetching, draft, msg)
+    ) { lyrics, fetching, manual, draft, msg ->
+        LyricsPanelState(lyrics, fetching, manual, draft, msg)
     }
 
     val uiState: StateFlow<PlayerUiState> = combine(
@@ -104,6 +142,9 @@ class PlayerViewModel @Inject constructor(
             playbackPrefs = pbPrefs,
             lyrics = panel.lyrics,
             isFetchingLyrics = panel.isFetchingLyrics,
+            manualSearchResults = panel.manualSearch.first,
+            isManualSearching = panel.manualSearch.second,
+            manualSearchError = panel.manualSearch.third,
             metadataDraft = panel.metadataDraft,
             statusMessage = panel.statusMessage,
         )
@@ -116,6 +157,7 @@ class PlayerViewModel @Inject constructor(
     private data class LyricsPanelState(
         val lyrics: LyricsData?,
         val isFetchingLyrics: Boolean,
+        val manualSearch: Triple<List<LyricsSearchCandidate>, Boolean, String?>,
         val metadataDraft: MetadataEditRequest?,
         val statusMessage: String?,
     )
@@ -211,6 +253,68 @@ class PlayerViewModel @Inject constructor(
                 isFetchingLyricsFlow.value = false
             }
         }
+    }
+
+    fun refreshCurrentLyrics() {
+        val song = uiState.value.playbackState.currentSong ?: return
+        if (isFetchingLyricsFlow.value) return
+        viewModelScope.launch {
+            isFetchingLyricsFlow.value = true
+            try {
+                when (val res = lyricsRepository.refreshLyricsForSong(song)) {
+                    is AppResult.Success -> {
+                        lyricsFlow.value = res.data
+                        statusMessageFlow.value = "Lyrics refreshed"
+                    }
+                    is AppResult.Error -> statusMessageFlow.value = res.message
+                }
+            } finally {
+                isFetchingLyricsFlow.value = false
+            }
+        }
+    }
+
+    fun searchLyricsManually(titleQuery: String, artistQuery: String) {
+        val song = uiState.value.playbackState.currentSong ?: return
+        viewModelScope.launch {
+            isManualSearchingFlow.value = true
+            manualSearchErrorFlow.value = null
+            try {
+                when (val res = lyricsRepository.searchOnlineLyrics(song, titleQuery, artistQuery)) {
+                    is AppResult.Success -> {
+                        manualSearchResultsFlow.value = res.data
+                        if (res.data.isEmpty()) {
+                            manualSearchErrorFlow.value = "No matching records returned by LRCLIB."
+                        }
+                    }
+                    is AppResult.Error -> {
+                        manualSearchErrorFlow.value = res.message
+                    }
+                }
+            } finally {
+                isManualSearchingFlow.value = false
+            }
+        }
+    }
+
+    fun selectManualCandidate(candidate: LyricsSearchCandidate) {
+        val song = uiState.value.playbackState.currentSong ?: return
+        viewModelScope.launch {
+            when (val res = lyricsRepository.saveManualCandidate(song, candidate)) {
+                is AppResult.Success -> {
+                    lyricsFlow.value = res.data
+                    manualSearchResultsFlow.value = emptyList()
+                    manualSearchErrorFlow.value = null
+                    statusMessageFlow.value = "Saved manual selection"
+                }
+                is AppResult.Error -> statusMessageFlow.value = res.message
+            }
+        }
+    }
+
+    fun clearManualSearch() {
+        manualSearchResultsFlow.value = emptyList()
+        manualSearchErrorFlow.value = null
     }
 
     fun setLyricFontSize(sp: Int) {
