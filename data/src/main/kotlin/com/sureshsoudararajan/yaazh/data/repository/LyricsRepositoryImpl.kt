@@ -470,7 +470,9 @@ class LyricsRepositoryImpl @Inject constructor(
                 val sameFile = cached.fileUriOrPath.isBlank() || songFileRef.isBlank() || cached.fileUriOrPath == songFileRef
                 val expiresAt = cached.expiresAt
                 val validExpiry = expiresAt == null || expiresAt > now
-                if (sameFile && validExpiry) {
+                val staleWatermark = cached.source == SOURCE_EMBEDDED &&
+                    LyricsNormalizer.isPromoOrWatermarkText(cached.content)
+                if (sameFile && validExpiry && !staleWatermark) {
                     localSource.logDebug("songId=${song.id} source=cache(${cached.source}) lrclibId=${cached.lrclibId}")
                     return when (cached.source) {
                         SOURCE_NEGATIVE -> LyricsData(
@@ -507,7 +509,9 @@ class LyricsRepositoryImpl @Inject constructor(
         }
 
         // 2. Embedded audio tags (USLT / SYLT / Vorbis LYRICS / UNSYNCEDLYRICS / MP4 ©lyr)
+        // Skip promotional site blurbs (e.g. "MassTamilan.com - Download 320kbps...")
         val embeddedText = localSource.readEmbeddedLyrics(song)
+            ?.takeUnless { LyricsNormalizer.isPromoOrWatermarkText(it) }
         if (!embeddedText.isNullOrBlank()) {
             val parsed = EnhancedLrcParser.parse(
                 songId = song.id,

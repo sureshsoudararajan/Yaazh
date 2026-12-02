@@ -464,6 +464,58 @@ class LyricsSystemTest {
         assertTrue(calledUrls.any { it.contains("q=Enna+Solla") })
     }
 
+    @Test
+    fun `promotional embedded tag watermarks are skipped in favor of LRCLIB`() = runTest {
+        var providerCalls = 0
+        val promoEmbeddedRepo = createTestableRepository(
+            InMemoryLyricsCacheStore(),
+            object : LyricsProvider {
+                override val providerId = "lrclib"
+                override suspend fun fetchByTags(query: LyricsQuery): LyricsProviderResult {
+                    providerCalls++
+                    return LyricsProviderResult.Found(
+                        LyricsSearchCandidate(
+                            id = 88L,
+                            trackName = query.title,
+                            artistName = "Velmurugan",
+                            albumName = "Aadukalam",
+                            durationSec = 240.0,
+                            isSynced = true,
+                            isInstrumental = false,
+                            plainLyrics = null,
+                            syncedLyrics = "[00:12.00]Otha Sollaala En Usura Eduthu",
+                            matchScore = 0.96,
+                        ),
+                    )
+                }
+
+                override suspend fun search(query: LyricsQuery) = emptyList<LyricsSearchCandidate>()
+            },
+        ).apply {
+            prefsProvider = { PlaybackPreferences(fetchLyricsOnline = true, preferSyncedLyrics = true) }
+            localSource = object : LyricsLocalSource {
+                override suspend fun readEmbeddedLyrics(song: Song): String =
+                    "MassTamilan.com - Download 320kbps, 128kbps latest songs for free"
+
+                override suspend fun readSidecarLyrics(song: Song): Pair<String, String>? = null
+                override fun logDebug(message: String) = Unit
+            }
+        }
+
+        val song = Song(
+            id = 55L,
+            title = "Otha Sollaala - MassTamilan.com",
+            artist = "Velmurugan - MassTamilan.com",
+            album = "Aadukalam",
+            durationMs = 240_000L,
+            contentUri = "content://media/55",
+            audioFormat = AudioFormat.MP3,
+        )
+        val result = promoEmbeddedRepo.loadLyricsForSong(song)!!
+        assertEquals(1, providerCalls)
+        assertEquals("Otha Sollaala En Usura Eduthu", result.lines.single().text)
+    }
+
     // -------------------------------------------------------------------------
     // Helpers & Fakes
     // -------------------------------------------------------------------------

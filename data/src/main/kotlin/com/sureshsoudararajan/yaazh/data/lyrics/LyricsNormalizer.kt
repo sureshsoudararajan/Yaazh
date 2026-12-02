@@ -35,6 +35,11 @@ object LyricsNormalizer {
         RegexOption.IGNORE_CASE,
     )
     private val separatorSplitRegex = Regex("\\s+[-\\u2013\\u2014]\\s+")
+    private val promoWatermarkRegex = Regex(
+        "(?:https?://|www\\.|[a-z0-9-]+\\.(?:com|net|org|in|info|cc|co|io|me|fm|xyz)|\\b(?:download|320\\s*kbps|256\\s*kbps|192\\s*kbps|128\\s*kbps|latest\\s+songs|free\\s+download|masstamilan|starmusiq|isaimini|tamilrockers|jiosaavn|gaana)\\b)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val lrcTimestampPrefixRegex = Regex("\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?\\]")
 
     // Trailing release/remaster edition tokens stripped during match normalization (not live/remix!)
     private val trailingEditionParenRegex = Regex(
@@ -169,6 +174,25 @@ object LyricsNormalizer {
                 " ($cleanedInner) "
             }
         }
+
+    /**
+     * Detects promotional site watermarks inside embedded USLT/comment tags
+     * (e.g. "MassTamilan.com - Download 320kbps, 128kbps latest songs for free")
+     * so they are skipped in favor of real sidecar/LRCLIB lyrics.
+     */
+    fun isPromoOrWatermarkText(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val stripped = raw.lineSequence()
+            .map { line -> lrcTimestampPrefixRegex.replace(line, "").trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+        if (stripped.isEmpty()) return false
+        if (stripped.size <= 4) {
+            val promoLines = stripped.count { promoWatermarkRegex.containsMatchIn(it) }
+            if (promoLines > 0 && stripped.size - promoLines <= 1) return true
+        }
+        return false
+    }
 
     private fun stripLatinDiacriticsOnly(text: String): String {
         val out = StringBuilder(text.length)

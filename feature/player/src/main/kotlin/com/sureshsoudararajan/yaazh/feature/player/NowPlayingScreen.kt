@@ -186,13 +186,24 @@ fun NowPlayingRoute(
     var showVisualStyleSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = modifier,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = Color.Transparent,
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(fallbackBg)
+            .background(Brush.verticalGradient(listOf(animatedTint, fallbackBg))),
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                    actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+                ),
                 title = {
                     Column {
                         Text("Now Playing", style = MaterialTheme.typography.titleMedium)
@@ -265,7 +276,6 @@ fun NowPlayingRoute(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(animatedTint, fallbackBg)))
                 .padding(innerPadding),
         ) {
             if (song == null) {
@@ -323,6 +333,7 @@ fun NowPlayingRoute(
                     onOpenStyleSheet = { showVisualStyleSheet = true },
                 )
             }
+        }
         }
     }
 
@@ -886,7 +897,36 @@ private fun LyricsPanel(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+        if (lyrics != null && !lyrics.isNotFound && lyrics.lines.isNotEmpty()) {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AssistChip(
+                    onClick = onRefreshLyrics,
+                    enabled = !isFetchingOnline,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text(if (isFetchingOnline) "Searching…" else "Get Lyrics") },
+                )
+                AssistChip(
+                    onClick = { lrcPicker.launch(arrayOf("*/*")) },
+                    label = { Text("Add .LRC") },
+                )
+                AssistChip(
+                    onClick = { showEditDialog = true },
+                    label = { Text("Paste Lyric") },
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
 
         when {
             isFetchingOnline && (lyrics == null || lyrics.lines.isEmpty()) -> {
