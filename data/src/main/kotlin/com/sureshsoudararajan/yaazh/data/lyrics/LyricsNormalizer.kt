@@ -58,7 +58,7 @@ object LyricsNormalizer {
         if (base.isBlank()) return ParsedFilename(null, "", emptyList())
 
         var working = audioExtensionRegex.replace(base, "").trim()
-        working = urlRegex.replace(working, " ").trim()
+        working = cleanTagNoise(working)
         working = leadingTrackPrefixRegex.replace(working, "").trim()
         working = working.replace('_', ' ').replace(multiSpaceRegex, " ").trim()
         working = leadingTrackPrefixRegex.replace(working, "").trim()
@@ -71,15 +71,7 @@ object LyricsNormalizer {
         }
 
         // Remove noise-only bracketed segments while preserving meaningful subtitles
-        working = bracketedSectionRegex.replace(working) { match ->
-            val inner = match.groupValues[1].trim()
-            val cleanedInner = urlRegex.replace(noiseKeywordRegex.replace(inner, ""), "").trim('-', ' ', ',', '|')
-            if (cleanedInner.isEmpty() || cleanedInner.matches(Regex("\\d{3,4}\\s*k", RegexOption.IGNORE_CASE))) {
-                " "
-            } else {
-                " ($cleanedInner) "
-            }
-        }
+        working = cleanNoiseBrackets(working)
         working = working.replace(multiSpaceRegex, " ").trim(' ', '-', '.', '|')
 
         if (working.isBlank() || genericNameRegex.matches(working)) {
@@ -149,6 +141,34 @@ object LyricsNormalizer {
             .map { it.trim() }
             .filter { it.isNotBlank() && !it.equals("unknown artist", ignoreCase = true) }
     }
+
+    /**
+     * Strips URLs, file extensions, underscores, noise-only bracketed quality tags, and trailing
+     * separators from ID3/MediaStore metadata strings (e.g. "Mannavane Mannavane - MassTamilan.com").
+     */
+    fun cleanTagMetadata(raw: String): String {
+        if (raw.isBlank()) return ""
+        var text = audioExtensionRegex.replace(raw.trim(), "")
+        text = cleanTagNoise(text)
+        text = text.replace('_', ' ')
+        text = cleanNoiseBrackets(text)
+        return text.replace(multiSpaceRegex, " ")
+            .trim(' ', '-', '.', '|', '_', '\u2013', '\u2014')
+    }
+
+    private fun cleanTagNoise(input: String): String =
+        urlRegex.replace(input, " ").trim()
+
+    private fun cleanNoiseBrackets(input: String): String =
+        bracketedSectionRegex.replace(input) { match ->
+            val inner = match.groupValues[1].trim()
+            val cleanedInner = urlRegex.replace(noiseKeywordRegex.replace(inner, ""), "").trim('-', ' ', ',', '|')
+            if (cleanedInner.isEmpty() || cleanedInner.matches(Regex("\\d{3,4}\\s*k", RegexOption.IGNORE_CASE))) {
+                " "
+            } else {
+                " ($cleanedInner) "
+            }
+        }
 
     private fun stripLatinDiacriticsOnly(text: String): String {
         val out = StringBuilder(text.length)

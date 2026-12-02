@@ -62,8 +62,9 @@ object LyricsMatchScorer {
             .map { LyricsNormalizer.normalizeForMatch(it, dropVersionTokens = false) }
             .filter { it.isNotBlank() }
 
+        val hasQueryArtist = qArtistFull.isNotBlank() || qArtistParts.isNotEmpty()
         val artistScore = when {
-            qArtistFull.isBlank() && qArtistParts.isEmpty() -> 0.5
+            !hasQueryArtist -> 1.0
             cArtistFull.isBlank() -> 0.0
             else -> {
                 var best = blendedTextSimilarity(qArtistFull, cArtistFull)
@@ -94,29 +95,33 @@ object LyricsMatchScorer {
         val hasBothAlbums = qAlbumNorm.isNotBlank() && cAlbumNorm.isNotBlank()
         val albumScore = if (hasBothAlbums) blendedTextSimilarity(qAlbumNorm, cAlbumNorm) else 0.0
 
-        val rawWeighted = if (hasBothAlbums) {
-            (titleScore * 0.4) + (artistScore * 0.3) + (albumScore * 0.1) + (durationScore * 0.2)
-        } else {
-            ((titleScore * 0.4) + (artistScore * 0.3) + (durationScore * 0.2)) / 0.9
+        val rawWeighted = when {
+            !hasQueryArtist && hasBothAlbums ->
+                (titleScore * 0.65) + (albumScore * 0.10) + (durationScore * 0.25)
+            !hasQueryArtist ->
+                (titleScore * 0.72) + (durationScore * 0.28)
+            hasBothAlbums ->
+                (titleScore * 0.4) + (artistScore * 0.3) + (albumScore * 0.1) + (durationScore * 0.2)
+            else ->
+                ((titleScore * 0.4) + (artistScore * 0.3) + (durationScore * 0.2)) / 0.9
         }
 
-        // Guard against wrong-artist or version-mismatch (e.g. Studio vs Live/Remix)
+        // Guard against wrong-artist, missing-artist low-title-match, or version-mismatch
         val afterVersionPenalty = if (mismatchedVersionTokens.isNotEmpty()) {
             (rawWeighted - 0.35).coerceAtLeast(0.0)
         } else {
             rawWeighted
         }
-        val cappedScore = if (qArtistFull.isNotBlank() && artistScore < 0.45) {
-            min(afterVersionPenalty, 0.55)
-        } else {
-            afterVersionPenalty
+        val cappedScore = when {
+            !hasQueryArtist && titleScore < 0.85 -> min(afterVersionPenalty, 0.55)
+            hasQueryArtist && artistScore < 0.45 -> min(afterVersionPenalty, 0.55)
+            else -> afterVersionPenalty
         }
 
         val rejectedReason = when {
-            mismatchedVersionTokens.isNotEmpty() && cappedScore < ACCEPTANCE_THRESHOLD ->
-                "version_mismatch=${mismatchedVersionTokens.joinToString()}"
             mismatchedVersionTokens.isNotEmpty() ->
                 "version_mismatch=${mismatchedVersionTokens.joinToString()}"
+            !hasQueryArtist && titleScore < 0.85 -> "title_only_mismatch"
             cappedScore < ACCEPTANCE_THRESHOLD -> "below_threshold"
             else -> null
         }
@@ -128,6 +133,80 @@ object LyricsMatchScorer {
             albumScore = albumScore,
             durationScore = durationScore,
             rejectedReason = rejectedReason,
+        )
+    }
+
+    /**
+     * Carefully evaluates a candidate returned by a first-two-words fallback query.
+     * Requires strict duration alignment (when known), matching version keywords, and strong
+     * prefix/token overlap with the original title (plus artist/close-duration confirmation).
+     */
+    fun scoreFirstTwoWordsMatch(
+        fullTitle: String,
+        twoWords: String,
+        query: LyricsQuery,
+        candidate: LyricsSearchCandidate,
+    ): MatchScoreBreakdown {
+        val trackDur = query.durationSec.toDouble()
+        val candDur = candidate.durationSec
+        if (trackDur > 0.0 && candDur > 0.0 && abs(candDur - trackDur) > MAX_DURATION_DIFF_SEC) {
+            return MatchScoreBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, "duration_diff>3s")
+        }
+
+        val fullNorm = LyricsNormalizer.normalizeForMatch(fullTitle)
+        val twoNorm = LyricsNormalizer.normalizeForMatch(twoWords)
+        val candTitleNorm = LyricsNormalizer.normalizeForMatch(candidate.trackName)
+        if (twoNorm.isBlank() || candTitleNorm.isBlank()) {
+            return MatchScoreBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, "empty_title")
+        }
+
+        val fullTokens = fullNorm.split(' ').filter { it.isNotBlank() }.toSet()
+        val candTokens = candTitleNorm.split(' ').filter { it.isNotBlank() }.toSet()
+        val mismatchedVersion = ((fullTokens - candTokens) + (candTokens - fullTokens))
+            .intersect(versionMismatchKeywords)
+        if (mismatchedVersion.isNotEmpty()) {
+            return MatchScoreBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, "version_mismatch=${mismatchedVersion.joinToString()}")
+        }
+
+        val fullTitleSim = blendedTextSimilarity(fullNorm, candTitleNorm)
+        val candFirstTwo = candTitleNorm.split(' ').filter { it.isNotBlank() }.take(2).joinToString(" ")
+        val prefixSim = if (candFirstTwo.isNotBlank()) blendedTextSimilarity(twoNorm, candFirstTwo) else 0.0
+        val prefixPass = candTitleNorm.startsWith(twoNorm) || prefixSim >= 0.90
+
+        val qArtistNorm = LyricsNormalizer.normalizeForMatch(query.artist, dropVersionTokens = false)
+        val cArtistNorm = LyricsNormalizer.normalizeForMatch(candidate.artistName, dropVersionTokens = false)
+        val artistScore = when {
+            qArtistNorm.isBlank() -> 0.75
+            cArtistNorm.isBlank() -> 0.0
+            else -> blendedTextSimilarity(qArtistNorm, cArtistNorm)
+        }
+        val durationScore = when {
+            trackDur <= 0.0 || candDur <= 0.0 -> 0.65
+            abs(candDur - trackDur) <= 1.5 -> 1.0
+            else -> (MAX_DURATION_DIFF_SEC - abs(candDur - trackDur)) / 2.0
+        }
+
+        val effectiveTitleScore = max(fullTitleSim, if (prefixPass) prefixSim else 0.0)
+        // Guard: a truncated 2-word match needs either exact artist alignment OR tight duration + exact prefix
+        val artistOrTightDuration = (qArtistNorm.isNotBlank() && artistScore >= 0.55) ||
+            (trackDur > 0.0 && candDur > 0.0 && abs(candDur - trackDur) <= MAX_DURATION_DIFF_SEC && prefixPass)
+        if (!artistOrTightDuration && fullTitleSim < 0.84) {
+            return MatchScoreBreakdown(0.0, effectiveTitleScore, artistScore, 0.0, durationScore, "two_word_unverified")
+        }
+
+        val total = if (qArtistNorm.isNotBlank() && artistScore >= 0.45) {
+            ((effectiveTitleScore * 0.60) + (durationScore * 0.25) + (artistScore * 0.15))
+        } else {
+            ((effectiveTitleScore * 0.72) + (durationScore * 0.28))
+        }.coerceIn(0.0, 1.0)
+        val rejected = if (effectiveTitleScore < 0.80 || total < ACCEPTANCE_THRESHOLD) "below_threshold" else null
+        return MatchScoreBreakdown(
+            totalScore = total,
+            titleScore = effectiveTitleScore,
+            artistScore = artistScore,
+            albumScore = 0.0,
+            durationScore = durationScore,
+            rejectedReason = rejected,
         )
     }
 

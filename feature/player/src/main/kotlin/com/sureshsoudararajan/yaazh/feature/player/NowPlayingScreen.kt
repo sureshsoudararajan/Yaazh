@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -942,18 +945,29 @@ private fun LyricsPanel(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = { showManualSearchDialog = true }) {
-                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Search manually")
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onRefreshLyrics,
+                            enabled = !isFetchingOnline,
+                        ) {
+                            Text(if (isFetchingOnline) "Searching…" else "Get Lyrics")
                         }
-                        OutlinedButton(onClick = { lrcPicker.launch(arrayOf("*/*")) }) {
-                            Text("Import .LRC")
+                        FilledTonalButton(onClick = { lrcPicker.launch(arrayOf("*/*")) }) {
+                            Text("Add .LRC")
                         }
                         OutlinedButton(onClick = { showEditDialog = true }) {
-                            Text("Add")
+                            Text("Paste Lyric")
                         }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(onClick = { showManualSearchDialog = true }) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Search manually")
                     }
                 }
             }

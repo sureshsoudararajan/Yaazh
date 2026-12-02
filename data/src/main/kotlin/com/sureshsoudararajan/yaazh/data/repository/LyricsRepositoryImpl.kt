@@ -656,21 +656,35 @@ class LyricsRepositoryImpl @Inject constructor(
     }
 
     internal fun buildLyricsQuery(song: Song): LyricsQuery {
-        val rawTitle = song.title.trim()
-        val rawArtist = song.artist.trim()
-        val missingTitle = rawTitle.isBlank() || rawTitle.equals("Unknown Title", ignoreCase = true)
+        val rawTitle = LyricsNormalizer.cleanTagMetadata(song.title)
+        val rawArtist = LyricsNormalizer.cleanTagMetadata(song.artist)
+        val missingTitle = rawTitle.isBlank() ||
+            rawTitle.equals("Unknown Title", ignoreCase = true) ||
+            rawTitle.equals("Unknown Track", ignoreCase = true)
         val missingArtist = rawArtist.isBlank() ||
             rawArtist.equals("Unknown Artist", ignoreCase = true) ||
-            rawArtist.equals("<unknown>", ignoreCase = true)
+            rawArtist.equals("<unknown>", ignoreCase = true) ||
+            rawArtist.equals("Various Artists", ignoreCase = true)
 
         val parsedFile = LyricsNormalizer.parseFilename(song.fileName)
         val effectiveTitle = if (!missingTitle) rawTitle else parsedFile.title
-        val effectiveArtist = if (!missingArtist) rawArtist else parsedFile.artist.orEmpty()
-        val effectiveAlbum = song.album
-            .takeIf { it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true) }
+        val candidateArtist = if (!missingArtist) rawArtist else parsedFile.artist.orEmpty()
+
+        // Avoid sending duplicate title text or website junk as artist metadata (e.g. both equal song title)
+        val normTitle = LyricsNormalizer.normalizeForMatch(effectiveTitle)
+        val normArtist = LyricsNormalizer.normalizeForMatch(candidateArtist, dropVersionTokens = false)
+        val effectiveArtist = if (normArtist.isNotBlank() && normArtist == normTitle) "" else candidateArtist
+
+        val cleanedAlbum = LyricsNormalizer.cleanTagMetadata(song.album)
+        val effectiveAlbum = cleanedAlbum
+            .takeIf {
+                it.isNotBlank() &&
+                    !it.equals("Unknown Album", ignoreCase = true) &&
+                    LyricsNormalizer.normalizeForMatch(it) != normTitle
+            }
             .orEmpty()
         val durSec = (song.durationMs / 1000L).toInt().coerceAtLeast(0)
-        val fallbackQ = if (effectiveArtist.isBlank() && parsedFile.title.isNotBlank()) parsedFile.title else ""
+        val fallbackQ = if (effectiveArtist.isBlank() && effectiveTitle.isNotBlank()) effectiveTitle else ""
 
         return LyricsQuery(
             title = effectiveTitle,

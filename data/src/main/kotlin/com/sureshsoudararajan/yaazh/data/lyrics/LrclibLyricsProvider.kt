@@ -78,45 +78,121 @@ class LrclibLyricsProvider @Inject constructor(
         val hasTitle = query.title.isNotBlank()
         val hasArtist = query.artist.isNotBlank()
 
-        // Step 4: LRCLIB /api/get when tags are available
-        if (hasTitle && hasArtist && query.durationSec in 1..3600) {
-            if (query.album.isNotBlank()) {
-                when (val exactWithAlbum = tryGetEndpoint(query, includeAlbum = true, headers = headers)) {
-                    is LyricsProviderResult.Found -> return exactWithAlbum
-                    is LyricsProviderResult.NetworkError -> return exactWithAlbum
+        // Pass 1: Search with Title + Artist (and optional /api/get when duration is known)
+        if (hasTitle && hasArtist) {
+            if (query.durationSec in 1..3600) {
+                if (query.album.isNotBlank()) {
+                    when (val exactWithAlbum = tryGetEndpoint(query, includeAlbum = true, headers = headers)) {
+                        is LyricsProviderResult.Found -> return exactWithAlbum
+                        is LyricsProviderResult.NetworkError -> return exactWithAlbum
+                        is LyricsProviderResult.NotFound -> Unit
+                    }
+                }
+                when (val exactNoAlbum = tryGetEndpoint(query, includeAlbum = false, headers = headers)) {
+                    is LyricsProviderResult.Found -> return exactNoAlbum
+                    is LyricsProviderResult.NetworkError -> return exactNoAlbum
                     is LyricsProviderResult.NotFound -> Unit
                 }
             }
-            when (val exactNoAlbum = tryGetEndpoint(query, includeAlbum = false, headers = headers)) {
-                is LyricsProviderResult.Found -> return exactNoAlbum
-                is LyricsProviderResult.NetworkError -> return exactNoAlbum
-                is LyricsProviderResult.NotFound -> Unit
+
+            val withArtistCandidates = try {
+                searchInternal(query, headers)
+            } catch (e: Exception) {
+                return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
+            }
+            pickBestCandidate(withArtistCandidates, query, "lrclib_search")?.let {
+                return LyricsProviderResult.Found(it)
             }
         }
 
-        // Step 5: LRCLIB /api/search fallback with strict match scoring
-        val candidates = try {
-            searchInternal(query, headers)
-        } catch (e: Exception) {
-            return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
+        // Pass 2: Automatically search by Title alone when Title+Artist returned nothing (or artist missing)
+        if (hasTitle) {
+            val titleOnlyQuery = query.copy(artist = "", album = "", freeTextFallbackQuery = query.title)
+            val titleOnlyCandidates = try {
+                searchByFreeText(query.title, headers)
+            } catch (e: Exception) {
+                return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
+            }
+            // Prefer artist agreement as tie-breaker if original query carried an artist
+            val scoredTitleOnly = titleOnlyCandidates.mapNotNull { candidate ->
+                val breakdown = LyricsMatchScorer.score(titleOnlyQuery, candidate)
+                if (breakdown.rejectedReason != null) {
+                    null
+                } else {
+                    val artistBonus = if (hasArtist &&
+                        LyricsMatchScorer.blendedTextSimilarity(
+                            LyricsNormalizer.normalizeForMatch(query.artist, dropVersionTokens = false),
+                            LyricsNormalizer.normalizeForMatch(candidate.artistName, dropVersionTokens = false),
+                        ) >= 0.70
+                    ) 0.03 else 0.0
+                    candidate.copy(matchScore = (breakdown.totalScore + artistBonus).coerceAtMost(1.0))
+                }
+            }
+            scoredTitleOnly.maxWithOrNull(
+                compareBy<LyricsSearchCandidate> { it.matchScore }
+                    .thenBy { if (!it.syncedLyrics.isNullOrBlank()) 1 else 0 },
+            )?.let { best ->
+                logger("Accepted candidate id=${best.id} source=lrclib_title_only score=${"%.3f".format(best.matchScore)}")
+                return LyricsProviderResult.Found(best)
+            }
+
+            // Pass 3: Automatically search using first two normalized words of the title
+            val titleWords = LyricsNormalizer.cleanTagMetadata(query.title)
+                .split(Regex("[\\s\\p{P}\\p{S}]+"))
+                .filter { it.isNotBlank() }
+            if (titleWords.size > 2) {
+                val twoWords = titleWords.take(2).joinToString(" ")
+                val twoWordCandidates = try {
+                    searchByFreeText(twoWords, headers)
+                } catch (e: Exception) {
+                    return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
+                }
+                val bestTwoWord = twoWordCandidates.mapNotNull { candidate ->
+                    val breakdown = LyricsMatchScorer.scoreFirstTwoWordsMatch(
+                        fullTitle = query.title,
+                        twoWords = twoWords,
+                        query = query,
+                        candidate = candidate,
+                    )
+                    if (breakdown.rejectedReason != null) null else candidate.copy(matchScore = breakdown.totalScore)
+                }.maxWithOrNull(
+                    compareBy<LyricsSearchCandidate> { it.matchScore }
+                        .thenBy { if (!it.syncedLyrics.isNullOrBlank()) 1 else 0 },
+                )
+                if (bestTwoWord != null) {
+                    logger("Accepted candidate id=${bestTwoWord.id} source=lrclib_two_words score=${"%.3f".format(bestTwoWord.matchScore)}")
+                    return LyricsProviderResult.Found(bestTwoWord)
+                }
+            }
+        } else if (query.freeTextFallbackQuery.isNotBlank()) {
+            val freeCandidates = try {
+                searchByFreeText(query.freeTextFallbackQuery, headers)
+            } catch (e: Exception) {
+                return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
+            }
+            pickBestCandidate(freeCandidates, query, "lrclib_freetext")?.let {
+                return LyricsProviderResult.Found(it)
+            }
         }
 
+        return LyricsProviderResult.NotFound
+    }
+
+    private fun pickBestCandidate(
+        candidates: List<LyricsSearchCandidate>,
+        query: LyricsQuery,
+        sourceTag: String,
+    ): LyricsSearchCandidate? {
         val scored = candidates.mapNotNull { candidate ->
             val breakdown = LyricsMatchScorer.score(query, candidate)
-            if (breakdown.rejectedReason != null) {
-                null
-            } else {
-                candidate.copy(matchScore = breakdown.totalScore)
-            }
+            if (breakdown.rejectedReason != null) null else candidate.copy(matchScore = breakdown.totalScore)
         }
-
-        val best = scored.maxWithOrNull(
+        return scored.maxWithOrNull(
             compareBy<LyricsSearchCandidate> { it.matchScore }
                 .thenBy { if (!it.syncedLyrics.isNullOrBlank()) 1 else 0 },
-        ) ?: return LyricsProviderResult.NotFound
-
-        logger("Accepted candidate id=${best.id} source=lrclib_search score=${"%.3f".format(best.matchScore)}")
-        return LyricsProviderResult.Found(best)
+        )?.also { best ->
+            logger("Accepted candidate id=${best.id} source=$sourceTag score=${"%.3f".format(best.matchScore)}")
+        }
     }
 
     override suspend fun search(query: LyricsQuery): List<LyricsSearchCandidate> {
@@ -188,7 +264,21 @@ class LrclibLyricsProvider @Inject constructor(
             }
             else -> return emptyList()
         }
+        return executeSearchUrl(url, headers)
+    }
 
+    private suspend fun searchByFreeText(
+        freeQuery: String,
+        headers: Map<String, String>,
+    ): List<LyricsSearchCandidate> {
+        if (freeQuery.isBlank()) return emptyList()
+        return executeSearchUrl("$BASE_URL/api/search?q=${urlEncode(freeQuery)}", headers)
+    }
+
+    private suspend fun executeSearchUrl(
+        url: String,
+        headers: Map<String, String>,
+    ): List<LyricsSearchCandidate> {
         val resp = httpClient.get(url, headers)
         if (resp.statusCode == 404) return emptyList()
         if (resp.statusCode !in 200..299 || resp.body.isBlank()) {

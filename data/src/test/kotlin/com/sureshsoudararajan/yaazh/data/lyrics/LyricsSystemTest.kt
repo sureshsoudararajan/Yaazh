@@ -415,6 +415,55 @@ class LyricsSystemTest {
         assertEquals("Picked", repo.loadLyricsForSong(song)!!.lines.single().text)
     }
 
+    @Test
+    fun `cleanTagMetadata and cascading Title-only and Two-Word fallback handle site-polluted tags`() = runTest {
+        val noisySong = Song(
+            id = 42L,
+            title = "Mannavane Mannavane - MassTamilan.com",
+            artist = "Mannavane Mannavane - MassTamilan.com",
+            album = "MassTamilan.com",
+            durationMs = 240_000L,
+            contentUri = "content://media/42",
+            audioFormat = AudioFormat.MP3,
+        )
+        val repo = createTestableRepository(
+            InMemoryLyricsCacheStore(),
+            object : LyricsProvider {
+                override val providerId = "stub"
+                override suspend fun fetchByTags(query: LyricsQuery) = LyricsProviderResult.NotFound
+                override suspend fun search(query: LyricsQuery) = emptyList<LyricsSearchCandidate>()
+            },
+        )
+        val built = repo.buildLyricsQuery(noisySong)
+        assertEquals("Mannavane Mannavane", built.title)
+        assertEquals("", built.artist)
+
+        val calledUrls = mutableListOf<String>()
+        val cascadingHttp = object : LyricsHttpClient {
+            override suspend fun get(url: String, headers: Map<String, String>): LyricsHttpResponse {
+                calledUrls += url
+                return when {
+                    url.contains("track_name=") -> LyricsHttpResponse(404, "")
+                    url.contains("q=Enna+Solla+Pogirai+Neeyum", ignoreCase = true) -> LyricsHttpResponse(200, "[]")
+                    url.contains("q=Enna+Solla", ignoreCase = true) -> LyricsHttpResponse(
+                        200,
+                        """[{"id":77,"trackName":"Enna Solla Pogirai","artistName":"Shankar Mahadevan","albumName":"Kandukondain","duration":300.0,"instrumental":false,"syncedLyrics":"[00:05.00]Enna Solla Pogirai"}]""",
+                    )
+                    else -> LyricsHttpResponse(200, "[]")
+                }
+            }
+        }
+        val provider = LrclibLyricsProvider(cascadingHttp).apply { logger = {} }
+        val twoWordResult = provider.fetchByTags(
+            LyricsQuery(title = "Enna Solla Pogirai Neeyum", artist = "Composer Tag", durationSec = 300),
+        )
+        assertTrue(twoWordResult is LyricsProviderResult.Found)
+        assertEquals(77L, (twoWordResult as LyricsProviderResult.Found).candidate.id)
+        assertTrue(calledUrls.any { it.contains("track_name=") })
+        assertTrue(calledUrls.any { it.contains("q=Enna+Solla+Pogirai+Neeyum") })
+        assertTrue(calledUrls.any { it.contains("q=Enna+Solla") })
+    }
+
     // -------------------------------------------------------------------------
     // Helpers & Fakes
     // -------------------------------------------------------------------------
