@@ -8,9 +8,11 @@ import com.sureshsoudararajan.yaazh.widget.YaazhWidgetUpdater
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -42,6 +44,7 @@ class YaazhApplication : Application() {
                     .build(),
             )
         }
+        @OptIn(FlowPreview::class)
         appScope.launch {
             // Yield past cold-start first frame before binding DataStore -> Glance widget updates
             delay(400L)
@@ -65,7 +68,9 @@ class YaazhApplication : Application() {
                 },
             ) { state, appearance ->
                 state to appearance
-            }.collect { (state, appearance) ->
+            }
+                .debounce(100L)
+                .collect { (state, appearance) ->
                 runCatching {
                     YaazhWidgetUpdater.updateAllNow(this@YaazhApplication, state, appearance)
                 }

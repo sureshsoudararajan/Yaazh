@@ -1,5 +1,7 @@
 package com.sureshsoudararajan.yaazh.widget
 
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -11,7 +13,12 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.util.Log
+import android.widget.RemoteViews
+import androidx.annotation.LayoutRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -33,6 +40,7 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
@@ -72,8 +80,11 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -104,26 +115,32 @@ interface WidgetEntryPoint {
 
 class WidgetTogglePlayAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
-            .playbackController().togglePlayPause()
+        runCatching {
+            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
+                .playbackController().togglePlayPause()
+        }
     }
 }
 
 class WidgetNextAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
-            .playbackController().skipToNext()
+        runCatching {
+            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
+                .playbackController().skipToNext()
+        }
     }
 }
 
 class WidgetPreviousAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
-            .playbackController().skipToPrevious()
+        runCatching {
+            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
+                .playbackController().skipToPrevious()
+        }
     }
 }
 
-private data class ResolvedWidgetStyle(
+internal data class ResolvedWidgetStyle(
     val background: ColorProvider,
     val cardInner: ColorProvider,
     val controlButtonBg: ColorProvider,
@@ -138,7 +155,7 @@ private data class ResolvedWidgetStyle(
     val showPrev: Boolean,
 )
 
-private fun resolveWidgetStyle(
+internal fun resolveWidgetStyle(
     prefs: Preferences,
     fallbackAppearance: AppearancePreferences,
 ): ResolvedWidgetStyle {
@@ -358,18 +375,31 @@ private fun WidgetThumbnail(
 
 class YaazhCompactWidget : GlanceAppWidget() {
     override val stateDefinition = PreferencesGlanceStateDefinition
+    override val sizeMode: SizeMode = SizeMode.Single
+
+    override fun onCompositionError(
+        context: Context,
+        glanceId: GlanceId,
+        appWidgetId: Int,
+        throwable: Throwable,
+    ) {
+        Log.e("YaazhWidget", "Compact widget composition error; pushing fallback layout", throwable)
+        pushFallbackRemoteViews(context, appWidgetId, R.layout.widget_initial_compact)
+    }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val entry = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
+        val entry = runCatching {
+            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
+        }.getOrNull()
         val appearance = runCatching {
-            entry.preferencesRepository().appearancePreferences.first()
-        }.getOrDefault(AppearancePreferences())
+            entry?.preferencesRepository()?.appearancePreferences?.first()
+        }.getOrNull() ?: AppearancePreferences()
         val currentPlayback = runCatching {
-            entry.playbackController().playbackState.value
+            entry?.playbackController()?.playbackState?.value
         }.getOrNull()
 
-        val initialArtUri = currentPlayback?.currentSong?.artworkUri
-        val thumbBitmap = loadRoundedArtworkBitmap(context, initialArtUri, sizePx = 144, radiusPx = 28f)
+        val initialArtUri = currentPlayback?.currentSong?.artworkUri.orEmpty()
+        val initialBitmap = loadRoundedArtworkBitmap(context, initialArtUri, sizePx = 112, radiusPx = 22f)
 
         provideContent {
             val prefs = currentState<Preferences>()
@@ -377,113 +407,150 @@ class YaazhCompactWidget : GlanceAppWidget() {
             val title = prefs[WidgetStateKeys.TITLE] ?: currentPlayback?.currentSong?.title ?: "Yaazh Music"
             val artist = prefs[WidgetStateKeys.ARTIST] ?: currentPlayback?.currentSong?.artist ?: "Tap to open library"
             val isPlaying = prefs[WidgetStateKeys.IS_PLAYING] ?: currentPlayback?.isPlaying ?: false
+            val artUri = prefs[WidgetStateKeys.ARTWORK_URI] ?: initialArtUri
 
-            GlanceTheme {
-                Row(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .cornerRadius(style.cornerRadius)
-                        .background(style.background)
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .clickable(actionStartActivity<MainActivity>()),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WidgetThumbnail(
-                        bitmap = thumbBitmap,
-                        style = style,
-                        size = 46.dp,
-                        cornerRadius = 12.dp,
-                    )
-                    Spacer(modifier = GlanceModifier.width(10.dp))
-                    Column(modifier = GlanceModifier.defaultWeight()) {
-                        Text(
-                            text = title,
-                            style = TextStyle(
-                                color = style.titleColor,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = artist,
-                            style = TextStyle(
-                                color = style.subtitleColor,
-                                fontSize = 12.sp,
-                            ),
-                            maxLines = 1,
-                        )
-                    }
-                    Spacer(modifier = GlanceModifier.width(6.dp))
-                    if (style.showPrev) {
-                        Box(
-                            modifier = GlanceModifier
-                                .size(34.dp)
-                                .cornerRadius(17.dp)
-                                .background(style.controlButtonBg)
-                                .clickable(actionRunCallback<WidgetPreviousAction>()),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                provider = ImageProvider(R.drawable.ic_widget_prev),
-                                contentDescription = "Previous",
-                                colorFilter = ColorFilter.tint(style.titleColor),
-                                modifier = GlanceModifier.size(18.dp),
-                            )
-                        }
-                        Spacer(modifier = GlanceModifier.width(6.dp))
-                    }
-                    Box(
-                        modifier = GlanceModifier
-                            .size(40.dp)
-                            .cornerRadius(20.dp)
-                            .background(style.accentBg)
-                            .clickable(actionRunCallback<WidgetTogglePlayAction>()),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            provider = ImageProvider(if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play),
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            colorFilter = ColorFilter.tint(style.accentContent),
-                            modifier = GlanceModifier.size(22.dp),
-                        )
-                    }
-                    Spacer(modifier = GlanceModifier.width(6.dp))
-                    Box(
-                        modifier = GlanceModifier
-                            .size(34.dp)
-                            .cornerRadius(17.dp)
-                            .background(style.controlButtonBg)
-                            .clickable(actionRunCallback<WidgetNextAction>()),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            provider = ImageProvider(R.drawable.ic_widget_next),
-                            contentDescription = "Next",
-                            colorFilter = ColorFilter.tint(style.titleColor),
-                            modifier = GlanceModifier.size(18.dp),
-                        )
-                    }
+            val thumbBitmap by produceState<Bitmap?>(initialValue = initialBitmap, key1 = artUri) {
+                value = if (artUri == initialArtUri) {
+                    initialBitmap
+                } else {
+                    loadRoundedArtworkBitmap(context, artUri, sizePx = 112, radiusPx = 22f)
                 }
             }
+
+            CompactWidgetContent(
+                style = style,
+                title = title,
+                artist = artist,
+                isPlaying = isPlaying,
+                thumbBitmap = thumbBitmap,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CompactWidgetContent(
+    style: ResolvedWidgetStyle,
+    title: String,
+    artist: String,
+    isPlaying: Boolean,
+    thumbBitmap: Bitmap?,
+) {
+    Row(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .cornerRadius(style.cornerRadius)
+            .background(style.background)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .clickable(actionStartActivity<MainActivity>()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WidgetThumbnail(
+            bitmap = thumbBitmap,
+            style = style,
+            size = 46.dp,
+            cornerRadius = 12.dp,
+        )
+        Spacer(modifier = GlanceModifier.width(10.dp))
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            Text(
+                text = title,
+                style = TextStyle(
+                    color = style.titleColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+            Text(
+                text = artist,
+                style = TextStyle(
+                    color = style.subtitleColor,
+                    fontSize = 12.sp,
+                ),
+                maxLines = 1,
+            )
+        }
+        Spacer(modifier = GlanceModifier.width(6.dp))
+        if (style.showPrev) {
+            Box(
+                modifier = GlanceModifier
+                    .size(34.dp)
+                    .cornerRadius(17.dp)
+                    .background(style.controlButtonBg)
+                    .clickable(actionRunCallback<WidgetPreviousAction>()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    provider = ImageProvider(R.drawable.ic_widget_prev),
+                    contentDescription = "Previous",
+                    colorFilter = ColorFilter.tint(style.titleColor),
+                    modifier = GlanceModifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = GlanceModifier.width(6.dp))
+        }
+        Box(
+            modifier = GlanceModifier
+                .size(40.dp)
+                .cornerRadius(20.dp)
+                .background(style.accentBg)
+                .clickable(actionRunCallback<WidgetTogglePlayAction>()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                provider = ImageProvider(if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play),
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                colorFilter = ColorFilter.tint(style.accentContent),
+                modifier = GlanceModifier.size(22.dp),
+            )
+        }
+        Spacer(modifier = GlanceModifier.width(6.dp))
+        Box(
+            modifier = GlanceModifier
+                .size(34.dp)
+                .cornerRadius(17.dp)
+                .background(style.controlButtonBg)
+                .clickable(actionRunCallback<WidgetNextAction>()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                provider = ImageProvider(R.drawable.ic_widget_next),
+                contentDescription = "Next",
+                colorFilter = ColorFilter.tint(style.titleColor),
+                modifier = GlanceModifier.size(18.dp),
+            )
         }
     }
 }
 
 class YaazhLargeWidget : GlanceAppWidget() {
     override val stateDefinition = PreferencesGlanceStateDefinition
+    override val sizeMode: SizeMode = SizeMode.Single
+
+    override fun onCompositionError(
+        context: Context,
+        glanceId: GlanceId,
+        appWidgetId: Int,
+        throwable: Throwable,
+    ) {
+        Log.e("YaazhWidget", "Large widget composition error; pushing fallback layout", throwable)
+        pushFallbackRemoteViews(context, appWidgetId, R.layout.widget_initial_large)
+    }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val entry = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
+        val entry = runCatching {
+            EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
+        }.getOrNull()
         val appearance = runCatching {
-            entry.preferencesRepository().appearancePreferences.first()
-        }.getOrDefault(AppearancePreferences())
+            entry?.preferencesRepository()?.appearancePreferences?.first()
+        }.getOrNull() ?: AppearancePreferences()
         val currentPlayback = runCatching {
-            entry.playbackController().playbackState.value
+            entry?.playbackController()?.playbackState?.value
         }.getOrNull()
 
-        val initialArtUri = currentPlayback?.currentSong?.artworkUri
-        val artBitmap = loadRoundedArtworkBitmap(context, initialArtUri, sizePx = 220, radiusPx = 36f)
+        val initialArtUri = currentPlayback?.currentSong?.artworkUri.orEmpty()
+        val initialBitmap = loadRoundedArtworkBitmap(context, initialArtUri, sizePx = 160, radiusPx = 28f)
 
         provideContent {
             val prefs = currentState<Preferences>()
@@ -495,143 +562,192 @@ class YaazhLargeWidget : GlanceAppWidget() {
                 ?: currentPlayback?.currentSong?.audioFormat?.displayName
                 ?: "OFFLINE AUDIO"
             val isPlaying = prefs[WidgetStateKeys.IS_PLAYING] ?: currentPlayback?.isPlaying ?: false
+            val artUri = prefs[WidgetStateKeys.ARTWORK_URI] ?: initialArtUri
 
-            GlanceTheme {
-                Column(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .cornerRadius(style.cornerRadius)
-                        .background(style.background)
-                        .padding(14.dp)
-                        .clickable(actionStartActivity<MainActivity>()),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WidgetThumbnail(
-                            bitmap = artBitmap,
-                            style = style,
-                            size = 76.dp,
-                            cornerRadius = 18.dp,
-                        )
-                        Spacer(modifier = GlanceModifier.width(12.dp))
-                        Column(modifier = GlanceModifier.defaultWeight()) {
-                            Box(
-                                modifier = GlanceModifier
-                                    .cornerRadius(8.dp)
-                                    .background(style.badgeBg)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                            ) {
-                                Text(
-                                    text = badge,
-                                    style = TextStyle(
-                                        color = style.badgeContent,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    maxLines = 1,
-                                )
-                            }
-                            Spacer(modifier = GlanceModifier.height(4.dp))
-                            Text(
-                                text = title,
-                                style = TextStyle(
-                                    color = style.titleColor,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = if (style.showAlbum && album.isNotBlank()) "$artist • $album" else artist,
-                                style = TextStyle(
-                                    color = style.subtitleColor,
-                                    fontSize = 13.sp,
-                                ),
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = GlanceModifier.height(10.dp))
-
-                    Row(
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .cornerRadius(22.dp)
-                            .background(style.cardInner)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (style.showPrev) {
-                            Box(
-                                modifier = GlanceModifier
-                                    .size(40.dp)
-                                    .cornerRadius(20.dp)
-                                    .background(style.controlButtonBg)
-                                    .clickable(actionRunCallback<WidgetPreviousAction>()),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Image(
-                                    provider = ImageProvider(R.drawable.ic_widget_prev),
-                                    contentDescription = "Previous",
-                                    colorFilter = ColorFilter.tint(style.titleColor),
-                                    modifier = GlanceModifier.size(22.dp),
-                                )
-                            }
-                            Spacer(modifier = GlanceModifier.width(14.dp))
-                        }
-
-                        Row(
-                            modifier = GlanceModifier
-                                .defaultWeight()
-                                .height(42.dp)
-                                .cornerRadius(21.dp)
-                                .background(style.accentBg)
-                                .clickable(actionRunCallback<WidgetTogglePlayAction>()),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Image(
-                                provider = ImageProvider(if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play),
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                colorFilter = ColorFilter.tint(style.accentContent),
-                                modifier = GlanceModifier.size(22.dp),
-                            )
-                            Spacer(modifier = GlanceModifier.width(6.dp))
-                            Text(
-                                text = if (isPlaying) "Pause" else "Play",
-                                style = TextStyle(
-                                    color = style.accentContent,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                            )
-                        }
-
-                        Spacer(modifier = GlanceModifier.width(14.dp))
-                        Box(
-                            modifier = GlanceModifier
-                                .size(40.dp)
-                                .cornerRadius(20.dp)
-                                .background(style.controlButtonBg)
-                                .clickable(actionRunCallback<WidgetNextAction>()),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                provider = ImageProvider(R.drawable.ic_widget_next),
-                                contentDescription = "Next",
-                                colorFilter = ColorFilter.tint(style.titleColor),
-                                modifier = GlanceModifier.size(22.dp),
-                            )
-                        }
-                    }
+            val artBitmap by produceState<Bitmap?>(initialValue = initialBitmap, key1 = artUri) {
+                value = if (artUri == initialArtUri) {
+                    initialBitmap
+                } else {
+                    loadRoundedArtworkBitmap(context, artUri, sizePx = 160, radiusPx = 28f)
                 }
             }
+
+            LargeWidgetContent(
+                style = style,
+                title = title,
+                artist = artist,
+                album = album,
+                badge = badge,
+                isPlaying = isPlaying,
+                artBitmap = artBitmap,
+            )
         }
+    }
+}
+
+@Composable
+internal fun LargeWidgetContent(
+    style: ResolvedWidgetStyle,
+    title: String,
+    artist: String,
+    album: String,
+    badge: String,
+    isPlaying: Boolean,
+    artBitmap: Bitmap?,
+) {
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .cornerRadius(style.cornerRadius)
+            .background(style.background)
+            .padding(14.dp)
+            .clickable(actionStartActivity<MainActivity>()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WidgetThumbnail(
+                bitmap = artBitmap,
+                style = style,
+                size = 76.dp,
+                cornerRadius = 18.dp,
+            )
+            Spacer(modifier = GlanceModifier.width(12.dp))
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                Box(
+                    modifier = GlanceModifier
+                        .cornerRadius(8.dp)
+                        .background(style.badgeBg)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        style = TextStyle(
+                            color = style.badgeContent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+                Spacer(modifier = GlanceModifier.height(4.dp))
+                Text(
+                    text = title,
+                    style = TextStyle(
+                        color = style.titleColor,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                Text(
+                    text = if (style.showAlbum && album.isNotBlank()) "$artist • $album" else artist,
+                    style = TextStyle(
+                        color = style.subtitleColor,
+                        fontSize = 13.sp,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Spacer(modifier = GlanceModifier.height(10.dp))
+
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .cornerRadius(22.dp)
+                .background(style.cardInner)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (style.showPrev) {
+                Box(
+                    modifier = GlanceModifier
+                        .size(40.dp)
+                        .cornerRadius(20.dp)
+                        .background(style.controlButtonBg)
+                        .clickable(actionRunCallback<WidgetPreviousAction>()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_prev),
+                        contentDescription = "Previous",
+                        colorFilter = ColorFilter.tint(style.titleColor),
+                        modifier = GlanceModifier.size(22.dp),
+                    )
+                }
+                Spacer(modifier = GlanceModifier.width(14.dp))
+            }
+
+            Row(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .height(42.dp)
+                    .cornerRadius(21.dp)
+                    .background(style.accentBg)
+                    .clickable(actionRunCallback<WidgetTogglePlayAction>()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    provider = ImageProvider(if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play),
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    colorFilter = ColorFilter.tint(style.accentContent),
+                    modifier = GlanceModifier.size(22.dp),
+                )
+                Spacer(modifier = GlanceModifier.width(6.dp))
+                Text(
+                    text = if (isPlaying) "Pause" else "Play",
+                    style = TextStyle(
+                        color = style.accentContent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
+
+            Spacer(modifier = GlanceModifier.width(14.dp))
+            Box(
+                modifier = GlanceModifier
+                    .size(40.dp)
+                    .cornerRadius(20.dp)
+                    .background(style.controlButtonBg)
+                    .clickable(actionRunCallback<WidgetNextAction>()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    provider = ImageProvider(R.drawable.ic_widget_next),
+                    contentDescription = "Next",
+                    colorFilter = ColorFilter.tint(style.titleColor),
+                    modifier = GlanceModifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun pushFallbackRemoteViews(
+    context: Context,
+    appWidgetId: Int,
+    @LayoutRes layoutRes: Int,
+) {
+    runCatching {
+        val rv = RemoteViews(context.packageName, layoutRes)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            appWidgetId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        rv.setOnClickPendingIntent(R.id.widget_root, pi)
+        AppWidgetManager.getInstance(context).updateAppWidget(appWidgetId, rv)
     }
 }
 
@@ -658,28 +774,37 @@ class YaazhLargeWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 private fun refreshFromEntryPoint(context: Context) {
-    CoroutineScope(Dispatchers.IO).launch {
-        runCatching {
-            val entry = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
-            val state = entry.playbackController().playbackState.value
-            val appearance = entry.preferencesRepository().appearancePreferences.first()
-            YaazhWidgetUpdater.updateAllNow(context, state, appearance)
-        }
-    }
+    YaazhWidgetUpdater.refreshFromEntryPoint(context)
 }
 
 object YaazhWidgetUpdater {
+    private val updaterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val updateMutex = Mutex()
+
+    fun refreshFromEntryPoint(context: Context) {
+        updaterScope.launch {
+            runCatching {
+                val appCtx = context.applicationContext
+                val entry = EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
+                val state = entry.playbackController().playbackState.value
+                val appearance = entry.preferencesRepository().appearancePreferences.first()
+                updateAllNow(appCtx, state, appearance)
+            }
+        }
+    }
+
     fun updateAll(
         context: Context,
         state: PlaybackState,
         appearance: AppearancePreferences? = null,
     ) {
-        CoroutineScope(Dispatchers.IO).launch {
+        updaterScope.launch {
             runCatching {
+                val appCtx = context.applicationContext
                 val resolvedAppearance = appearance
-                    ?: EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
+                    ?: EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
                         .preferencesRepository().appearancePreferences.first()
-                updateAllNow(context, state, resolvedAppearance)
+                updateAllNow(appCtx, state, resolvedAppearance)
             }
         }
     }
@@ -688,43 +813,48 @@ object YaazhWidgetUpdater {
         context: Context,
         state: PlaybackState,
         appearance: AppearancePreferences,
-    ) {
-        val manager = GlanceAppWidgetManager(context)
+    ) = updateMutex.withLock {
+        val appCtx = context.applicationContext
+        val manager = GlanceAppWidgetManager(appCtx)
         val compactIds = manager.getGlanceIds(YaazhCompactWidget::class.java)
         val largeIds = manager.getGlanceIds(YaazhLargeWidget::class.java)
+        if (compactIds.isEmpty() && largeIds.isEmpty()) return@withLock
+
         val nonce = System.currentTimeMillis()
         val accentArg = appearance.customAccentArgb?.toLong() ?: appearance.themePreset.primaryArgb.toLong()
 
         suspend fun applyState(widget: GlanceAppWidget, ids: List<GlanceId>) {
             ids.forEach { glanceId ->
-                updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-                    prefs.toMutablePreferences().apply {
-                        val song = state.currentSong
-                        if (song != null) {
-                            this[WidgetStateKeys.TITLE] = song.title
-                            this[WidgetStateKeys.ARTIST] = song.artist
-                            this[WidgetStateKeys.ALBUM] = song.album
-                            this[WidgetStateKeys.FORMAT_BADGE] = song.audioFormat.displayName
-                            this[WidgetStateKeys.ARTWORK_URI] = song.artworkUri.orEmpty()
-                        } else {
-                            this[WidgetStateKeys.TITLE] = "Yaazh Music"
-                            this[WidgetStateKeys.ARTIST] = "Tap to play local music"
-                            this[WidgetStateKeys.ALBUM] = ""
-                            this[WidgetStateKeys.FORMAT_BADGE] = "OFFLINE AUDIO"
-                            this[WidgetStateKeys.ARTWORK_URI] = ""
+                runCatching {
+                    updateAppWidgetState(appCtx, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+                        prefs.toMutablePreferences().apply {
+                            val song = state.currentSong
+                            if (song != null) {
+                                this[WidgetStateKeys.TITLE] = song.title
+                                this[WidgetStateKeys.ARTIST] = song.artist
+                                this[WidgetStateKeys.ALBUM] = song.album
+                                this[WidgetStateKeys.FORMAT_BADGE] = song.audioFormat.displayName
+                                this[WidgetStateKeys.ARTWORK_URI] = song.artworkUri.orEmpty()
+                            } else {
+                                this[WidgetStateKeys.TITLE] = "Yaazh Music"
+                                this[WidgetStateKeys.ARTIST] = "Tap to play local music"
+                                this[WidgetStateKeys.ALBUM] = ""
+                                this[WidgetStateKeys.FORMAT_BADGE] = "OFFLINE AUDIO"
+                                this[WidgetStateKeys.ARTWORK_URI] = ""
+                            }
+                            this[WidgetStateKeys.IS_PLAYING] = state.isPlaying
+                            this[WidgetStateKeys.THEME_STYLE] = appearance.widgetThemeStyle.name
+                            this[WidgetStateKeys.SHOW_ALBUM] = appearance.widgetShowAlbum
+                            this[WidgetStateKeys.SHOW_PREV] = appearance.widgetShowPreviousButton
+                            this[WidgetStateKeys.CORNER_RADIUS_DP] = appearance.widgetCornerRadiusDp
+                            this[WidgetStateKeys.TRANSPARENCY_PERCENT] = appearance.widgetTransparencyPercent
+                            this[WidgetStateKeys.ACCENT_ARGB] = accentArg
+                            this[WidgetStateKeys.THEME_MODE] = appearance.themeMode.name
+                            this[WidgetStateKeys.REFRESH_NONCE] = nonce
                         }
-                        this[WidgetStateKeys.IS_PLAYING] = state.isPlaying
-                        this[WidgetStateKeys.THEME_STYLE] = appearance.widgetThemeStyle.name
-                        this[WidgetStateKeys.SHOW_ALBUM] = appearance.widgetShowAlbum
-                        this[WidgetStateKeys.SHOW_PREV] = appearance.widgetShowPreviousButton
-                        this[WidgetStateKeys.CORNER_RADIUS_DP] = appearance.widgetCornerRadiusDp
-                        this[WidgetStateKeys.TRANSPARENCY_PERCENT] = appearance.widgetTransparencyPercent
-                        this[WidgetStateKeys.ACCENT_ARGB] = accentArg
-                        this[WidgetStateKeys.THEME_MODE] = appearance.themeMode.name
-                        this[WidgetStateKeys.REFRESH_NONCE] = nonce
                     }
+                    widget.update(appCtx, glanceId)
                 }
-                widget.update(context, glanceId)
             }
         }
 
