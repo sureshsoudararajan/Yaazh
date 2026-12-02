@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,9 +92,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -729,6 +730,39 @@ private fun QueueBottomSheet(
     }
 }
 
+@Composable
+private fun LyricLineRow(
+    text: String,
+    active: Boolean,
+    synced: Boolean,
+    fontSizeSp: Int,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+            )
+            .clickable(enabled = synced, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp + 8).sp,
+                textDirection = TextDirection.Content,
+            ),
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 private fun binarySearchLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
     if (lines.isEmpty() || positionMs < lines.first().timestampMs) return -1
     var low = 0
@@ -787,18 +821,16 @@ private fun LyricsPanel(
     }
 
     val listState = rememberLazyListState()
-    var autoScrollPaused by remember(song.id, lyrics) { mutableStateOf(false) }
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    var autoScrollPaused by remember(song.id, lyrics?.rawText) { mutableStateOf(false) }
 
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .collect { scrolling ->
-                if (scrolling) {
-                    autoScrollPaused = true
-                }
-            }
+    LaunchedEffect(isDragged) {
+        if (isDragged) {
+            autoScrollPaused = true
+        }
     }
-    LaunchedEffect(autoScrollPaused) {
-        if (autoScrollPaused) {
+    LaunchedEffect(autoScrollPaused, isDragged) {
+        if (autoScrollPaused && !isDragged) {
             delay(4_000L)
             autoScrollPaused = false
         }
@@ -1024,34 +1056,23 @@ private fun LyricsPanel(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(lyrics.lines) { idx, line ->
+                    itemsIndexed(
+                        items = lyrics.lines,
+                        key = { idx, line -> "${idx}_${line.timestampMs}" },
+                    ) { idx, line ->
                         val active = lyrics.isSynchronized && idx == activeIndex
-                        val displayLine = line.text.ifBlank { "♪" }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = lyrics.isSynchronized) {
-                                    autoScrollPaused = false
-                                    onSeekTo(line.timestampMs)
-                                },
-                        ) {
-                            Text(
-                                text = displayLine,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = fontSizeSp.sp,
-                                    lineHeight = (fontSizeSp + 8).sp,
-                                    textDirection = TextDirection.Content,
-                                ),
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
+                        LyricLineRow(
+                            text = line.text.ifBlank { "♪" },
+                            active = active,
+                            synced = lyrics.isSynchronized,
+                            fontSizeSp = fontSizeSp,
+                            onClick = {
+                                autoScrollPaused = false
+                                onSeekTo(line.timestampMs)
+                            },
+                        )
                     }
                 }
             }

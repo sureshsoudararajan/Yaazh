@@ -20,11 +20,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -99,6 +102,26 @@ fun HomeRoute(
                     }
                 },
                 actions = {
+                    AssistChip(
+                        onClick = viewModel::fetchLibraryLyrics,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = "Fetch Lyrics",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        label = {
+                            val batch = state.lyricsBatchProgress
+                            Text(
+                                if (batch.isRunning) {
+                                    "${batch.processed}/${batch.total}"
+                                } else {
+                                    "Fetch Lyrics"
+                                },
+                            )
+                        },
+                    )
                     IconButton(onClick = viewModel::scanLibrary) {
                         Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Scan library")
                     }
@@ -171,6 +194,53 @@ fun HomeRoute(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+
+            if (state.lyricsBatchProgress.isRunning) {
+                item {
+                    val batch = state.lyricsBatchProgress
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    if (batch.total > 0) batch.processed.toFloat() / batch.total else 0f
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = "Fetching lyrics ${batch.processed}/${batch.total} (${batch.found} found): ${batch.currentTitle}",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (batch.isPaused) {
+                                            viewModel.resumeBatchLyricsFetch()
+                                        } else {
+                                            viewModel.pauseBatchLyricsFetch()
+                                        }
+                                    },
+                                ) {
+                                    Text(if (batch.isPaused) "Resume" else "Pause")
+                                }
+                                TextButton(onClick = viewModel::cancelBatchLyricsFetch) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
                     }
                 }
             }

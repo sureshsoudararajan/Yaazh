@@ -6,10 +6,12 @@ import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
 import com.sureshsoudararajan.yaazh.core.model.Album
 import com.sureshsoudararajan.yaazh.core.model.Artist
 import com.sureshsoudararajan.yaazh.core.model.HomeSection
+import com.sureshsoudararajan.yaazh.core.model.LyricsBatchProgress
 import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.model.ScanProgress
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PlaylistRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
@@ -33,14 +35,16 @@ data class HomeUiState(
     val artists: List<Artist> = emptyList(),
     val totalSongCount: Int = 0,
     val scanProgress: ScanProgress = ScanProgress(),
+    val lyricsBatchProgress: LyricsBatchProgress = LyricsBatchProgress(),
 )
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
+    private val lyricsRepository: LyricsRepository,
     private val playbackRepository: PlaybackRepository,
     playlistRepository: PlaylistRepository,
-    preferencesRepository: PreferencesRepository,
+    private val preferencesRepository: PreferencesRepository,
     dispatchers: DispatcherProvider,
 ) : ViewModel() {
 
@@ -61,6 +65,7 @@ class HomeViewModel @Inject constructor(
         libraryRepository.observeAlbums(),
         libraryRepository.observeArtists(),
         libraryRepository.observeScanProgress(),
+        lyricsRepository.observeBatchProgress(),
     ) { values ->
         val appearance = values[0] as com.sureshsoudararajan.yaazh.core.model.AppearancePreferences
         val buckets = values[1] as LibraryBuckets
@@ -71,6 +76,7 @@ class HomeViewModel @Inject constructor(
         @Suppress("UNCHECKED_CAST")
         val artists = values[4] as List<Artist>
         val scan = values[5] as ScanProgress
+        val batchLyrics = values[6] as LyricsBatchProgress
 
         HomeUiState(
             visibleSections = appearance.visibleHomeSections,
@@ -83,6 +89,7 @@ class HomeViewModel @Inject constructor(
             artists = artists.take(10),
             totalSongCount = buckets.totalCount,
             scanProgress = scan,
+            lyricsBatchProgress = batchLyrics,
         )
     }.flowOn(dispatchers.default).stateIn(
         scope = viewModelScope,
@@ -95,6 +102,22 @@ class HomeViewModel @Inject constructor(
             libraryRepository.scanLibrary(forceRebuild = false)
         }
     }
+
+    fun fetchLibraryLyrics() {
+        val current = uiState.value.lyricsBatchProgress
+        if (current.isRunning) {
+            if (current.isPaused) lyricsRepository.resumeBatchFetch() else lyricsRepository.pauseBatchFetch()
+            return
+        }
+        viewModelScope.launch {
+            preferencesRepository.updatePlaybackPreferences { it.copy(fetchLyricsOnline = true) }
+            lyricsRepository.startBatchFetch()
+        }
+    }
+
+    fun pauseBatchLyricsFetch() = lyricsRepository.pauseBatchFetch()
+    fun resumeBatchLyricsFetch() = lyricsRepository.resumeBatchFetch()
+    fun cancelBatchLyricsFetch() = lyricsRepository.cancelBatchFetch()
 
     fun playSongs(songs: List<Song>, startIndex: Int = 0) {
         playbackRepository.playSongs(songs, startIndex)
