@@ -1,10 +1,10 @@
 # Yaazh Architecture Specification
 
 ## 1. Overview
-**Yaazh** is a fully offline, privacy-first, open-source Android music player built with Kotlin, Jetpack Compose (Material 3), Clean Architecture + MVVM, AndroidX Media3 ExoPlayer, and native FFmpeg (`libavcodec`/`libavformat`/`libswresample`) decoder integration.
+**Yaazh** is an offline-first, privacy-first, open-source Android music player built with Kotlin, Jetpack Compose (Material 3), Clean Architecture + MVVM, AndroidX Media3 ExoPlayer, and native FFmpeg (`libavcodec`/`libavformat`/`libswresample`) decoder integration.
 
 - **Package Name:** `com.sureshsoudararajan.yaazh`
-- **License:** GPL-3.0-or-later (with documented LGPL/GPL compliance for FFmpeg codecs)
+- **License:** GPL-3.0-or-later (with documented LGPL-2.1+ compliance for FFmpeg codecs)
 - **Min SDK:** 26 (Android 8.0)
 - **Target / Compile SDK:** 36 / 37 (Android 16/17)
 
@@ -12,27 +12,27 @@
 
 ```
 Yaazh/
-├── app/                      # Application entry, MainActivity, NavHost, App Widgets, Shortcuts, R8 rules
+├── app/                      # Application entry, MainActivity, NavHost, Native RemoteViews Widgets, Shortcuts, ART profile, R8 rules
 ├── core/
 │   ├── model/                # Pure Kotlin domain models & enums (Song, Album, AudioFormat, ThemePreset, etc.)
 │   ├── common/               # Coroutine dispatchers, Result wrappers, path validators, formatters
-│   ├── database/             # Room database, entities, DAOs, relations, FTS/indexes, migrations
-│   ├── datastore/            # Jetpack DataStore preferences (theme, playback, audio, library, UI)
-│   ├── audio/                # Media3 ExoPlayer, MediaSessionService, FFmpeg JNI bridge, AudioEffects, Tag/LRC parser
+│   ├── database/             # Room database, entities, DAOs, relations, FTS4/indexes, migrations
+│   ├── datastore/            # Jetpack DataStore preferences (theme, playback, audio, library, widget customization)
+│   ├── audio/                # Media3 ExoPlayer, MediaLibraryService, C++ JNI FFmpeg bridge, AudioEffects, Tag/LRC parser
 │   └── ui/                   # Material 3 Design System, 12 color presets, AMOLED Black, MiniPlayer, shared components
 ├── domain/                   # Repository interfaces & pure business UseCases
-├── data/                     # Repository implementations, MediaStore/SAF scanners, M3U/M3U8, stats
+├── data/                     # Repository implementations, MediaStore/SAF scanners, M3U/LRC/LRCLIB, stats
 ├── feature/
-│   ├── home/                 # Home dashboard with customizable sections
+│   ├── home/                 # Home dashboard, top Search entry, Fetch Lyrics shortcut, customizable carousels
 │   ├── library/              # Songs, Albums, Artists, Genres, Folders, Favorites, Downloads, Large files
-│   ├── player/               # Now Playing (Standard & Minimal), Queue sheet, Lyrics, Metadata Editor
-│   ├── search/               # Instant local search, history, filters
+│   ├── player/               # Now Playing (Standard/Minimal, 10+ art & 5+ wave styles), Queue, Lyrics, Tag Editor
+│   ├── search/               # Instant FTS4 local search with synchronous TextFieldValue input, history & filters
 │   ├── playlist/             # Manual & Smart playlists, M3U/M3U8 import/export, drag-reorder
 │   ├── equalizer/            # 5/10-band EQ, Presets, BassBoost, Virtualizer, Loudness, Balance, ReplayGain
-│   └── settings/             # Categorized Settings + About + Decoder Diagnostics + License notices
-├── docs/                     # Architecture, Implementation Plan, Licensing & Codec Matrix, Privacy
-├── fastlane/                 # F-Droid / store metadata
-└── .github/workflows/        # CI/CD: debug/release APK, unit tests, lint
+│   └── settings/             # Categorized Settings + Appearance + Widget Customization + About/UPI QR + Diagnostics
+├── docs/                     # Architecture, Lyrics, Performance, Implementation Plan, FFmpeg Licensing
+├── fastlane/                 # F-Droid / store metadata & changelogs
+└── .github/workflows/        # CI (`ci.yml`) & Signed Release (`release.yml`) workflows
 ```
 
 ## 3. Clean Architecture & Data Flow
@@ -44,7 +44,7 @@ UI (Compose Screens + ViewModels)
 Domain Layer (UseCases + Repository Interfaces)
         │
         ▼
-Data Layer (Repositories, MediaStore, SAF, M3U, Stats)
+Data Layer (Repositories, MediaStore, SAF, M3U, LRCLIB, Stats)
    ├── core:database (Room)
    ├── core:datastore (Preferences DataStore)
    └── core:audio (Media3 + FFmpeg + Android AudioEffects)
@@ -54,18 +54,17 @@ Data Layer (Repositories, MediaStore, SAF, M3U, Stats)
 
 ### Decoder Selection Pipeline
 1. **Format Probe (`AudioFormatDetector`):** Inspects magic bytes/headers (and MIME/extension fallback) to identify container & codec (`MP3`, `AAC`, `M4A`, `WAV`, `FLAC`, `OGG`, `OPUS`, `WMA`, `AIFF`, `ALAC`, `AMR`, `APE`, `WV`, `TTA`, `AC3`, `EAC3`, `DTS`, `DSF`/`DFF`, `MKA`, `CAF`).
-2. **Tier 1 — Native Android / Media3 Platform & Built-in Extractors:** MP3, AAC, M4A (AAC), WAV (PCM), FLAC, OGG Vorbis, Opus, AMR. Supports audio offload where hardware supports it and avoids unnecessary transcoding.
-3. **Tier 2 — FFmpeg JNI Decoder (`libavformat` + `libavcodec` + `libswresample`):** Custom Media3 `RenderersFactory` / `Renderer` + `MediaSource` / `DataSource` bridge using FFmpeg C/JNI decoding to PCM (`16-bit`, `24-bit` packed/float, or `32-bit float` preserving source resolution up to device sink capability) for formats not reliably decoded natively on all Android devices (`ALAC`, `WMA`, `AIFF`, `APE`, `WV`, `TTA`, `AC3`, `EAC3`, `DTS`, `DSD` -> high-rate PCM, `MKA`, `CAF`).
-4. **Error Handling:** Surfaces explicit `AudioDecoderException` codes (unsupported codec, corrupted container, missing file, permission revoked) with user-readable diagnostics rather than silent failures.
+2. **Tier 1 — Native Android / Media3 Platform & Built-in Extractors:** MP3, AAC, M4A (AAC), WAV (PCM), FLAC, OGG Vorbis, Opus, AMR. Supports audio offload where hardware supports it.
+3. **Tier 2 — FFmpeg JNI Decoder (`libavformat` + `libavcodec` + `libswresample`):** Compiled with `-O3` and ARM NEON (`arm64-v8a` / `armeabi-v7a`). Custom Media3 `RenderersFactory` / `Renderer` + `MediaSource` / `DataSource` bridge decodes `ALAC`, `WMA`, `AIFF`, `APE`, `WV`, `TTA`, `AC3`, `EAC3`, `DTS`, `DSD` -> high-rate PCM, `MKA`, and `CAF`.
+4. **Error Handling:** Surfaces explicit `AudioDecoderException` codes with user-readable diagnostics.
 
-### Playback & DSP Chain
-- **MediaSessionService:** Background playback, notification artwork/actions, lock screen controls, Bluetooth/wired media buttons, Android Auto `MediaLibraryService` browse tree.
-- **Gapless Playback:** Media3 playlist pre-buffering + sample-accurate transition.
-- **Crossfade & Fade In/Out:** Dual-player or custom `AudioProcessor` crossfade mixer with configurable duration.
-- **Audio Effects:** `AudioProcessor` pipeline for ReplayGain, channel balance, mono downmix, volume boost (soft-limited to prevent clipping), speed/pitch (`SonicAudioProcessor`), and skip-silence, paired with Android `Equalizer`, `BassBoost`, `Virtualizer`, and `LoudnessEnhancer` bound to the active audio session ID (with explicit device capability detection).
+### Playback, DSP & Home Widgets
+- **MediaSessionService:** Background playback, notification artwork/actions, lock screen controls, Bluetooth/Nearby Devices handling (`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` on Android 12+), and Android Auto `MediaLibraryService` browse tree.
+- **Audio Effects:** Custom `AudioProcessor` pipeline for ReplayGain, channel balance, mono downmix, soft-limited volume boost, speed/pitch (`SonicAudioProcessor`), and skip-silence, paired with Android `Equalizer`, `BassBoost`, `Virtualizer`, and `LoudnessEnhancer`.
+- **Direct Native Widgets (`app/widget/YaazhWidgets.kt`):** `AppWidgetProvider` + `RemoteViews` (`widget_live_compact.xml` / `widget_live_large.xml` + `initialLayout` placeholders) updated synchronously via `AppWidgetManager` with customizable theme styles, corner radius (`0–32 dp`), and transparency (`1%–100%`).
 
 ## 5. Security, Privacy & Reliability
-- Zero `INTERNET` permission in release builds unless explicitly justified (Yaazh operates 100% offline with zero network calls, zero telemetry, zero ads).
-- Strict path validation and SAF `takePersistableUriPermission` handling.
-- Corrupted media protection in both Media3 and native FFmpeg JNI (bounds checking, safe resource teardown via `try/finally` and `Closeable`).
-- Explicit confirmation dialog before writing any file metadata (`ID3`, `Vorbis Comments`, `MP4` atoms) via SAF / `MediaStore.createWriteRequest`.
+- Offline-first by default with zero telemetry, ads, or analytics; `INTERNET` is restricted solely to optional user-triggered LRCLIB lyrics queries (`docs/lyrics.md`).
+- Strict path validation, SAF `takePersistableUriPermission`, and optional All Files Access handling.
+- Corrupted media protection in Media3 & FFmpeg JNI and strict main-thread avoidance (`docs/performance.md`).
+- Explicit confirmation dialog before writing file metadata (`ID3`, `Vorbis Comments`, `MP4` atoms).
