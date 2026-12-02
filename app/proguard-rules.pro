@@ -1,8 +1,7 @@
-# Keep Yaazh FFmpeg JNI bridge classes and callbacks intact under R8
--keep class com.sureshsoudararajan.yaazh.core.audio.ffmpeg.** { *; }
+# Preserve attributes required by Hilt, Room, Compose reflection, and Kotlinx Serialization
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 
-# Keep Kotlinx Serialization models
--keepattributes *Annotation*, InnerClasses
+# Kotlinx Serialization serializers looked up by reflection in Preferences / LRCLIB JSON models
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
 -keepclasseswithmembers class kotlinx.serialization.json.** { kotlinx.serialization.KSerializer serializer(...); }
@@ -10,8 +9,17 @@
 -keepclassmembers class com.sureshsoudararajan.yaazh.core.model.** {
     *** Companion;
 }
+-keepclassmembers class com.sureshsoudararajan.yaazh.data.lyrics.**$$serializer { *; }
+-keepclassmembers class com.sureshsoudararajan.yaazh.data.lyrics.LrclibLyricsProvider$LrclibApiRecord {
+    *** Companion;
+}
 
-# Room & Media3 safety
+# Room Database constructors & DAO implementations generated at compile time
 -keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class com.sureshsoudararajan.yaazh.core.database.entity.**
+
+# Media3 / Coil / Glance optional transitive annotations
 -dontwarn org.bouncycastle.**
 -dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

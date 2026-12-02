@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,17 +87,17 @@ class LibraryRepositoryImpl @Inject constructor(
             SortOrder.YEAR_DESC -> songDao.observeAllByYearDesc()
             SortOrder.SIZE_DESC -> songDao.observeAllBySizeDesc()
         }
-        return source.map { list -> list.map { it.toDomain() } }
+        return source.map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
     }
 
     override fun observeAlbums(): Flow<List<Album>> =
-        songDao.observeAlbums().map { list -> list.map { it.toDomain() } }
+        songDao.observeAlbums().map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeArtists(): Flow<List<Artist>> =
-        songDao.observeArtists().map { list -> list.map { it.toDomain() } }
+        songDao.observeArtists().map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeGenres(): Flow<List<Genre>> =
-        songDao.observeGenres().map { list -> list.map { it.toDomain() } }
+        songDao.observeGenres().map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeFolders(): Flow<List<FolderItem>> =
         songDao.observeAllByTitleAsc().map { entities ->
@@ -117,40 +118,40 @@ class LibraryRepositoryImpl @Inject constructor(
                     isSafUri = isSaf,
                 )
             }.sortedBy { it.displayName.lowercase() }
-        }
+        }.flowOn(dispatchers.default)
 
     override fun observeRecentlyAdded(limit: Int): Flow<List<Song>> =
-        songDao.observeRecentlyAdded(limit).map { list -> list.map { it.toDomain() } }
+        songDao.observeRecentlyAdded(limit).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeRecentlyPlayed(limit: Int): Flow<List<Song>> =
-        songDao.observeRecentlyPlayed(limit).map { list -> list.map { it.toDomain() } }
+        songDao.observeRecentlyPlayed(limit).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeMostPlayed(limit: Int): Flow<List<Song>> =
-        songDao.observeMostPlayed(limit).map { list -> list.map { it.toDomain() } }
+        songDao.observeMostPlayed(limit).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeFavorites(): Flow<List<Song>> =
-        songDao.observeFavorites().map { list -> list.map { it.toDomain() } }
+        songDao.observeFavorites().map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeDownloads(): Flow<List<Song>> =
-        songDao.observeDownloads().map { list -> list.map { it.toDomain() } }
+        songDao.observeDownloads().map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeLargeFiles(minSizeBytes: Long): Flow<List<Song>> =
-        songDao.observeLargeFiles(minSizeBytes).map { list -> list.map { it.toDomain() } }
+        songDao.observeLargeFiles(minSizeBytes).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeSongsByAlbum(albumId: Long): Flow<List<Song>> =
-        songDao.observeSongsByAlbum(albumId).map { list -> list.map { it.toDomain() } }
+        songDao.observeSongsByAlbum(albumId).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeSongsByArtist(artistId: Long): Flow<List<Song>> =
-        songDao.observeSongsByArtist(artistId).map { list -> list.map { it.toDomain() } }
+        songDao.observeSongsByArtist(artistId).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeAlbumsByArtist(artistId: Long): Flow<List<Album>> =
-        songDao.observeAlbumsByArtist(artistId).map { list -> list.map { it.toDomain() } }
+        songDao.observeAlbumsByArtist(artistId).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeSongsByGenre(genre: String): Flow<List<Song>> =
-        songDao.observeSongsByGenre(genre).map { list -> list.map { it.toDomain() } }
+        songDao.observeSongsByGenre(genre).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeSongsByFolder(folderPath: String): Flow<List<Song>> =
-        songDao.observeSongsByFolderPrefix(folderPath).map { list -> list.map { it.toDomain() } }
+        songDao.observeSongsByFolderPrefix(folderPath).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeScanProgress(): Flow<ScanProgress> = _scanProgress.asStateFlow()
 

@@ -22,12 +22,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.sureshsoudararajan.yaazh.core.model.MetadataEditRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MetadataEditorDialog(
@@ -36,6 +40,7 @@ fun MetadataEditorDialog(
     onConfirmSave: (MetadataEditRequest) -> Unit,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var title by remember(initial) { mutableStateOf(initial.title) }
     var artist by remember(initial) { mutableStateOf(initial.artist) }
     var album by remember(initial) { mutableStateOf(initial.album) }
@@ -54,11 +59,16 @@ fun MetadataEditorDialog(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()?.let { bytes ->
-                newArtBytes = bytes
-                removeArt = false
+            coroutineScope.launch {
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    }.getOrNull()
+                }
+                if (bytes != null) {
+                    newArtBytes = bytes
+                    removeArt = false
+                }
             }
         }
     }

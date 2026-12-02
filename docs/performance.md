@@ -1,0 +1,54 @@
+# Yaazh UI & Playback Performance Diagnosis
+
+## 1. Architecture Summary (Step 0 Discovery)
+- **UI**: Jetpack Compose + Material 3 (`composeBom = 2026.11.01`, `minSdk = 26`, `targetSdk = 36`)
+- **DI**: Hilt (`2.60.1`) with KSP (`2.3.14`)
+- **Database**: Room (`2.8.5`) with FTS4 search (`songDao`, `playlistDao`, `searchHistoryDao`)
+- **Image Loader**: Coil (`2.7.0`)
+- **Media Engine**: AndroidX Media3 ExoPlayer + `MediaSessionService` (`1.11.1`)
+- **FFmpeg Integration**: Native C++ JNI bridge (`core/audio/src/main/cpp/yaazh_ffmpeg_jni.cpp` + `CMakeLists.txt`) built with NDK/CMake (`3.31.5`), using `FfmpegNativeBridge` (`FfmpegStreamBridge`, `FfmpegOpenResult`, `FfmpegProbeInfo`)
+- **Build Types**: `debug`, `release`, and `releaseLike` (added for reproducible non-debuggable profiling)
+
+## 2. Main-Thread & Recomposition Audit (Phase 2)
+
+| Location | Operation | Original Thread / Scope | Impact | Fix Applied |
+|---|---|---|---|---|
+| `feature/player/.../MetadataEditorDialog.kt` | `contentResolver.openInputStream(uri)?.use { it.readBytes() }` | Main thread inside activity result callback | High (disk I/O on Main -> StrictMode violation & frame drop) | Offloaded image read to `withContext(Dispatchers.IO)` via `rememberCoroutineScope()` |
+| `feature/home/.../HomeViewModel.kt` | `combine(..., playbackRepository.playbackState)` | `viewModelScope` (Main) | High (~450ms playback ticks forced `HomeScreen` carousels to recompose while playing, despite `HomeScreen` not reading `playbackState`) | Removed `playbackState` from `HomeViewModel.uiState` and added `.flowOn(dispatchers.default)` |
+| `data/.../LibraryRepositoryImpl.kt` | `observeSongs`, `observeFolders` (`groupBy`/`sortedBy`/`map`), `observeAlbums`, etc. | Collector dispatcher (Main unless downstream uses `flowOn`) | Medium (list mapping & folder grouping/sorting on UI thread during scans/updates) | Added `.flowOn(dispatchers.default)` to all repository observation flows |
+| `data/.../SearchRepositoryImpl.kt` | FTS4/LIKE results merging (`distinctBy`, `groupBy`) | Collector dispatcher (Main) | Medium (CPU allocation during typing) | Added `.flowOn(dispatchers.default)` |
+| `feature/search/.../SearchScreen.kt` | `OutlinedTextField(value = state.query, ...)` round-tripping through `StateFlow` | UI + ViewModel async debounce | High (fast typing caused IME cursor/letter transposition, e.g. `suresh` -> `surshe`) | Switched input field to synchronous local `TextFieldValue` (`rememberSaveable`) |
+| `app/.../YaazhApplication.kt` | `appScope.launch { combine(...) }` starting Glance widget updates immediately in `onCreate` | Background startup contention | Low–Medium (competes with cold start first frame) | Deferred widget collector by `delay(400L)` past first frame; added `StrictMode` inside `if (BuildConfig.DEBUG)` |
+| `compose_compiler_config.conf` | `:core:model` & `:domain` data classes containing `List`/`Set` fields | Compose Compiler stability analysis | Medium (skippability skipped for domain collections without stability config) | Added `compose_compiler_config.conf` wired via root `build.gradle.kts` (`org.jetbrains.kotlin.plugin.compose`) |
+| `core/audio/src/main/cpp/CMakeLists.txt` & `scripts/build_ffmpeg_android.sh` | C++/FFmpeg build flags (`-O2`, `--enable-small`, `--disable-asm`) | Native audio decoding | Medium–High (software FFmpeg decoders lacked `-O3` & ARM NEON SIMD) | Enabled `-O3` in `CMakeLists.txt` + `core/audio/build.gradle.kts`, and enabled `-O3` + ARM NEON (`--enable-neon`) in `build_ffmpeg_android.sh` |
+
+## 3. Release Verification, R8 ProGuard Rules & Baseline Profiles
+- **`releaseLike` build type (`app/build.gradle.kts`)**: `initWith(release)`, `isMinifyEnabled = true`, `isShrinkResources = true`, `isDebuggable = false`, signed with the debug keystore, with `matchingFallbacks += listOf("release")`.
+- **Debug-only StrictMode (`YaazhApplication.kt`)**: Guarded with `if (BuildConfig.DEBUG)` using `StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog()` and `VmPolicy.Builder().detectAll().penaltyLog()`. Absent from `releaseLike` and `release`.
+- **Narrowed Keep Rules**:
+  - `core/audio/consumer-rules.pro`: keeps native JNI signatures (`-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }`) and `@Keep` bridge models (`FfmpegOpenResult`, `FfmpegProbeInfo`, `FfmpegStreamBridge`) while allowing non-JNI wrappers such as `FfmpegPcmDecoder` to be minified (`app/build/outputs/mapping/releaseLike/seeds.txt` vs `mapping.txt`).
+  - `app/proguard-rules.pro`: targeted rules for Kotlinx Serialization `$$serializer` classes, Room `@Entity`/`RoomDatabase` types, and optional transitive warnings.
+- **ART Baseline Profile (`app/src/main/baseline-prof.txt` + `androidx.profileinstaller:1.4.0`)**: Compiles hot startup paths (`YaazhApplication`, `MainActivity`, `YaazhNavHostKt`), Home/Library/Search routes, `PlaybackController`, and `FfmpegNativeBridge` into the packaged APK's ART profile.
+
+## 4. Physical Device Profiling Commands (Phase 6)
+This Linux build environment does not have `adb` or a physical Android device connected, so live on-device timings were **not** executed here. After installing `app/build/outputs/apk/releaseLike/app-releaseLike.apk` onto your phone via USB debugging:
+
+```bash
+# 1. Install releaseLike APK
+adb install -r app/build/outputs/apk/releaseLike/app-releaseLike.apk
+
+# 2. Cold startup timing (repeat 3x)
+for i in 1 2 3; do
+  adb shell am force-stop com.sureshsoudararajan.yaazh
+  sleep 1
+  adb shell am start -W -n com.sureshsoudararajan.yaazh/.MainActivity
+done
+
+# 3. Scroll & frame jank metrics while scrolling Library/Home for ~15s
+adb shell dumpsys gfxinfo com.sureshsoudararajan.yaazh reset
+# (scroll through library and start playback, then run:)
+adb shell dumpsys gfxinfo com.sureshsoudararajan.yaazh framestats
+
+# 4. Verify ZERO StrictMode main-thread violations in debug APK
+adb logcat -d | grep -i StrictMode
+```

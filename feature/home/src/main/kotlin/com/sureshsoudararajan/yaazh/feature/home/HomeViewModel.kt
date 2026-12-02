@@ -2,10 +2,10 @@ package com.sureshsoudararajan.yaazh.feature.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
 import com.sureshsoudararajan.yaazh.core.model.Album
 import com.sureshsoudararajan.yaazh.core.model.Artist
 import com.sureshsoudararajan.yaazh.core.model.HomeSection
-import com.sureshsoudararajan.yaazh.core.model.PlaybackState
 import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.model.ScanProgress
 import com.sureshsoudararajan.yaazh.core.model.Song
@@ -17,6 +17,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -32,7 +33,6 @@ data class HomeUiState(
     val artists: List<Artist> = emptyList(),
     val totalSongCount: Int = 0,
     val scanProgress: ScanProgress = ScanProgress(),
-    val playbackState: PlaybackState = PlaybackState(),
 )
 
 @HiltViewModel
@@ -41,6 +41,7 @@ class HomeViewModel @Inject constructor(
     private val playbackRepository: PlaybackRepository,
     playlistRepository: PlaylistRepository,
     preferencesRepository: PreferencesRepository,
+    dispatchers: DispatcherProvider,
 ) : ViewModel() {
 
     private val librarySnapshot = combine(
@@ -60,7 +61,6 @@ class HomeViewModel @Inject constructor(
         libraryRepository.observeAlbums(),
         libraryRepository.observeArtists(),
         libraryRepository.observeScanProgress(),
-        playbackRepository.playbackState,
     ) { values ->
         val appearance = values[0] as com.sureshsoudararajan.yaazh.core.model.AppearancePreferences
         val buckets = values[1] as LibraryBuckets
@@ -71,7 +71,6 @@ class HomeViewModel @Inject constructor(
         @Suppress("UNCHECKED_CAST")
         val artists = values[4] as List<Artist>
         val scan = values[5] as ScanProgress
-        val playback = values[6] as PlaybackState
 
         HomeUiState(
             visibleSections = appearance.visibleHomeSections,
@@ -84,9 +83,8 @@ class HomeViewModel @Inject constructor(
             artists = artists.take(10),
             totalSongCount = buckets.totalCount,
             scanProgress = scan,
-            playbackState = playback,
         )
-    }.stateIn(
+    }.flowOn(dispatchers.default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = HomeUiState(),

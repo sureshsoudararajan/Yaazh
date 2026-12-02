@@ -1,0 +1,15 @@
+# Startup & navigation hot classes
+HSPLcom/sureshsoudararajan/yaazh/YaazhApplication;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/MainActivity;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/MainViewModel;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/navigation/YaazhNavHostKt;->**(**)**
+
+# Core feature routes & playback engine
+HSPLcom/sureshsoudararajan/yaazh/feature/home/HomeScreenKt;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/feature/library/LibraryScreenKt;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/feature/search/SearchScreenKt;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/core/audio/PlaybackController;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/core/audio/PlaybackService;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/core/audio/ffmpeg/FfmpegNativeBridge;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/data/repository/LibraryRepositoryImpl;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/data/repository/SearchRepositoryImpl;->**(**)**

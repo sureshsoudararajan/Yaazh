@@ -9,6 +9,7 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -42,6 +43,8 @@ class YaazhApplication : Application() {
             )
         }
         appScope.launch {
+            // Yield past cold-start first frame before binding DataStore -> Glance widget updates
+            delay(400L)
             combine(
                 playbackRepository.playbackState.distinctUntilChanged { old, new ->
                     old.currentSong?.id == new.currentSong?.id &&
