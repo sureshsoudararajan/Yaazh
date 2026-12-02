@@ -48,7 +48,7 @@ COMMON_FLAGS=(
     --disable-static
     --enable-shared
     --enable-pic
-    --enable-small
+    --enable-optimizations
     --enable-avcodec
     --enable-avformat
     --enable-avutil
@@ -94,9 +94,8 @@ build_abi() {
         --ranlib="${RANLIB}" \
         --strip="${STRIP}" \
         --sysroot="${TOOLCHAIN}/sysroot" \
-        --extra-cflags="-O2 -fPIC -DANDROID" \
+        --extra-cflags="-O3 -fPIC -DANDROID" \
         --extra-ldflags="-Wl,-z,max-page-size=16384" \
-        --disable-asm \
         ${EXTRA_FLAGS} \
         "${COMMON_FLAGS[@]}"
 
@@ -107,9 +106,10 @@ build_abi() {
     popd >/dev/null
 }
 
-build_abi "arm64-v8a" "aarch64" "armv8-a" "aarch64-linux-android"
-build_abi "armeabi-v7a" "arm" "armv7-a" "armv7a-linux-androideabi"
-build_abi "x86_64" "x86_64" "x86-64" "x86_64-linux-android"
-build_abi "x86" "x86" "i686" "i686-linux-android"
+# Enable NEON SIMD on ARM ABIs; disable x86 inline/yasm so emulator builds avoid PIC textrels.
+build_abi "arm64-v8a" "aarch64" "armv8-a" "aarch64-linux-android" "--enable-neon"
+build_abi "armeabi-v7a" "arm" "armv7-a" "armv7a-linux-androideabi" "--enable-neon --enable-thumb"
+build_abi "x86_64" "x86_64" "x86-64" "x86_64-linux-android" "--disable-x86asm"
+build_abi "x86" "x86" "i686" "i686-linux-android" "--disable-x86asm --disable-asm"
 
 echo "FFmpeg build complete at ${OUT_DIR}"

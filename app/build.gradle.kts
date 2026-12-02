@@ -37,6 +37,14 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("releaseLike") {
+            initWith(getByName("release"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     buildFeatures {

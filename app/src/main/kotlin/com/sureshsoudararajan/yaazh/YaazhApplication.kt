@@ -1,6 +1,7 @@
 package com.sureshsoudararajan.yaazh
 
 import android.app.Application
+import android.os.StrictMode
 import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import com.sureshsoudararajan.yaazh.widget.YaazhWidgetUpdater
@@ -26,6 +27,20 @@ class YaazhApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder()
+                    .detectAll()
+                    .penaltyLog()
+                    .build(),
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder()
+                    .detectAll()
+                    .penaltyLog()
+                    .build(),
+            )
+        }
         appScope.launch {
             combine(
                 playbackRepository.playbackState.distinctUntilChanged { old, new ->
