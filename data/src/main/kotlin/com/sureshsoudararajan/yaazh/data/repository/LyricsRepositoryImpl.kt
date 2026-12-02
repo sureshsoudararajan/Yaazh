@@ -11,70 +11,147 @@ import com.sureshsoudararajan.yaazh.core.audio.ffmpeg.FfmpegStreamBridge
 import com.sureshsoudararajan.yaazh.core.common.AppResult
 import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
 import com.sureshsoudararajan.yaazh.core.common.PathValidator
+import com.sureshsoudararajan.yaazh.core.database.dao.LyricsCacheDao
 import com.sureshsoudararajan.yaazh.core.database.dao.LyricsDao
+import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
+import com.sureshsoudararajan.yaazh.core.database.entity.LyricsCacheEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.LyricsEntity
+import com.sureshsoudararajan.yaazh.core.database.toDomain
+import com.sureshsoudararajan.yaazh.core.datastore.YaazhPreferencesDataSource
 import com.sureshsoudararajan.yaazh.core.model.LyricLine
+import com.sureshsoudararajan.yaazh.core.model.LyricsBatchProgress
 import com.sureshsoudararajan.yaazh.core.model.LyricsData
+import com.sureshsoudararajan.yaazh.core.model.LyricsSearchCandidate
+import com.sureshsoudararajan.yaazh.core.model.LyricsSourceType
+import com.sureshsoudararajan.yaazh.core.model.PlaybackPreferences
 import com.sureshsoudararajan.yaazh.core.model.Song
+import com.sureshsoudararajan.yaazh.data.lyrics.EmbeddedLyricsReader
+import com.sureshsoudararajan.yaazh.data.lyrics.EnhancedLrcParser
+import com.sureshsoudararajan.yaazh.data.lyrics.LyricsNormalizer
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsProvider
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsProviderResult
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsQuery
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.nio.charset.Charset
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
+
+/**
+ * Abstraction for local embedded/sidecar extraction and logging so the full resolution pipeline
+ * is testable on pure JVM without Android framework dependencies.
+ */
+internal interface LyricsLocalSource {
+    suspend fun readEmbeddedLyrics(song: Song): String?
+    suspend fun readSidecarLyrics(song: Song): Pair<String, String>? // (rawText, filename)
+    fun logDebug(message: String)
+}
+
+internal interface LyricsCacheStore {
+    suspend fun getManualForSong(songId: Long): LyricsCacheEntity?
+    suspend fun getByKey(cacheKey: String): LyricsCacheEntity?
+    suspend fun getLegacyForSong(songId: Long): LyricsEntity?
+    suspend fun upsert(entity: LyricsCacheEntity)
+    suspend fun deleteNonManualForSong(songId: Long)
+    suspend fun clearAll(): Int
+}
 
 @Singleton
 class LyricsRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val lyricsDao: LyricsDao,
+    private val lyricsCacheDao: LyricsCacheDao,
+    private val songDao: SongDao,
+    private val preferencesDataSource: YaazhPreferencesDataSource,
+    private val lyricsProvider: LyricsProvider,
     private val dispatchers: DispatcherProvider,
 ) : LyricsRepository {
 
-    @OptIn(UnstableApi::class)
-    override suspend fun loadLyricsForSong(song: Song): LyricsData? = withContext(dispatchers.io) {
-        // 1. User-saved or previously imported lyrics in DB
-        lyricsDao.getForSong(song.id)?.let { entity ->
-            return@withContext LrcParser.parse(song.id, entity.rawText, entity.sourceLabel)
-        }
+    internal var nowMsProvider: () -> Long = { System.currentTimeMillis() }
+    internal var prefsProvider: suspend () -> PlaybackPreferences = {
+        preferencesDataSource.playbackPreferences.first()
+    }
+    internal var cacheStore: LyricsCacheStore = object : LyricsCacheStore {
+        override suspend fun getManualForSong(songId: Long): LyricsCacheEntity? =
+            lyricsCacheDao.getManualForSong(songId)
 
-        // 2. Sidecar .lrc / .txt file next to audio file
-        if (song.filePath.startsWith("/") && PathValidator.isSafeLocalFile(song.filePath)) {
-            val audioFile = File(song.filePath)
-            val baseName = audioFile.nameWithoutExtension
-            val parent = audioFile.parentFile
-            if (parent != null && parent.isDirectory) {
-                val sidecar = listOf("$baseName.lrc", "$baseName.LRC", "$baseName.txt")
-                    .map { File(parent, it) }
-                    .firstOrNull { it.exists() && it.isFile && it.length() in 1..512_000 }
-                if (sidecar != null) {
-                    val text = runCatching { sidecar.readText(Charsets.UTF_8) }.getOrNull()
-                    if (!text.isNullOrBlank()) {
-                        return@withContext LrcParser.parse(song.id, text, sidecar.name)
+        override suspend fun getByKey(cacheKey: String): LyricsCacheEntity? =
+            lyricsCacheDao.getByKey(cacheKey)
+
+        override suspend fun getLegacyForSong(songId: Long): LyricsEntity? =
+            lyricsDao.getForSong(songId)
+
+        override suspend fun upsert(entity: LyricsCacheEntity) =
+            lyricsCacheDao.upsert(entity)
+
+        override suspend fun deleteNonManualForSong(songId: Long) =
+            lyricsCacheDao.deleteNonManualForSong(songId)
+
+        override suspend fun clearAll(): Int {
+            lyricsDao.clearAll()
+            return lyricsCacheDao.clearAll()
+        }
+    }
+
+    internal var localSource: LyricsLocalSource = AndroidLyricsLocalSource(context)
+
+    private val repoScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val batchProgressFlow = MutableStateFlow(LyricsBatchProgress())
+    private var batchJob: Job? = null
+
+    @Volatile
+    private var batchPaused = false
+
+    override suspend fun loadLyricsForSong(song: Song): LyricsData? = withContext(dispatchers.io) {
+        resolveLyricsInternal(
+            song = song,
+            allowOnlineAutoFetch = true,
+            bypassNonManualCache = false,
+        )
+    }
+
+    override suspend fun refreshLyricsForSong(song: Song): AppResult<LyricsData> =
+        withContext(dispatchers.io) {
+            cacheStore.deleteNonManualForSong(song.id)
+            val resolved = resolveLyricsInternal(
+                song = song,
+                allowOnlineAutoFetch = true,
+                bypassNonManualCache = true,
+            )
+            when {
+                resolved == null || resolved.isNotFound -> {
+                    if (resolved?.isOfflineBlocked == true) {
+                        AppResult.Error("Offline or online fetching disabled.")
+                    } else {
+                        AppResult.Error("No confident lyrics match found.")
                     }
                 }
+                else -> AppResult.Success(resolved)
             }
         }
 
-        // 3. Embedded lyrics via FFmpeg probe
-        if (FfmpegNativeBridge.isLibraryLoaded && song.contentUri.isNotBlank()) {
-            val uri = song.contentUri.toUri()
-            val ds = DefaultDataSource.Factory(context).createDataSource()
-            val probed = FfmpegStreamBridge(ds, uri).use { bridge ->
-                FfmpegNativeBridge.probeMetadata(bridge)
-            }
-            val embedded = probed?.lyrics
-            if (!embedded.isNullOrBlank()) {
-                return@withContext LrcParser.parse(song.id, embedded, "Embedded tags")
-            }
+    override suspend fun prefetchForSong(song: Song) {
+        withContext(dispatchers.io) {
+            val prefs = prefsProvider()
+            if (!prefs.fetchLyricsOnline) return@withContext
+            resolveLyricsInternal(
+                song = song,
+                allowOnlineAutoFetch = true,
+                bypassNonManualCache = false,
+            )
         }
-        null
     }
 
     override suspend fun importLrcFile(songId: Long, uriString: String): AppResult<LyricsData> =
@@ -82,32 +159,571 @@ class LyricsRepositoryImpl @Inject constructor(
             runCatching {
                 val uri = uriString.toUri()
                 val fileName = resolveDisplayName(uri) ?: uri.lastPathSegment.orEmpty()
-                if (!fileName.endsWith(".lrc", ignoreCase = true)) {
+                if (!fileName.endsWith(".lrc", ignoreCase = true) && !fileName.endsWith(".txt", ignoreCase = true)) {
                     return@withContext AppResult.Error(
-                        "Only .lrc lyrics files are supported (selected: ${fileName.ifBlank { "unknown" }})",
+                        "Only .lrc or .txt lyrics files are supported (selected: ${fileName.ifBlank { "unknown" }})",
                     )
                 }
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: return@withContext AppResult.Error("Unable to read selected .lrc file")
-                val raw = decodeLrcBytes(bytes)
-                val parsed = LrcParser.parse(songId, raw, fileName.ifBlank { "Imported LRC" })
+                    ?: return@withContext AppResult.Error("Unable to read selected file")
+                val raw = EnhancedLrcParser.decodeBytes(bytes)
+                val parsed = EnhancedLrcParser.parse(
+                    songId = songId,
+                    rawText = raw,
+                    sourceLabel = fileName.ifBlank { "Imported LRC" },
+                    sourceType = LyricsSourceType.MANUAL,
+                )
                 if (parsed.lines.isEmpty()) {
-                    return@withContext AppResult.Error("Selected .lrc file is empty")
+                    return@withContext AppResult.Error("Selected lyrics file is empty")
                 }
+
+                val now = nowMsProvider()
+                val cacheKey = "manual_song_$songId"
+                cacheStore.upsert(
+                    LyricsCacheEntity(
+                        cacheKey = cacheKey,
+                        songId = songId,
+                        fileUriOrPath = uriString,
+                        source = SOURCE_MANUAL,
+                        lrclibId = null,
+                        synced = parsed.isSynchronized,
+                        content = raw,
+                        instrumental = false,
+                        fetchedAt = now,
+                        expiresAt = null,
+                    ),
+                )
                 lyricsDao.upsert(
                     LyricsEntity(
                         songId = songId,
                         isSynchronized = parsed.isSynchronized,
                         rawText = raw,
                         sourceLabel = parsed.sourceLabel,
-                        updatedAtMs = System.currentTimeMillis(),
+                        updatedAtMs = now,
                     ),
                 )
                 AppResult.Success(parsed)
             }.getOrElse { err ->
-                AppResult.Error(err.localizedMessage ?: "Failed to import .lrc file", err)
+                AppResult.Error(err.localizedMessage ?: "Failed to import lyrics file", err)
             }
         }
+
+    override suspend fun saveManualLyrics(songId: Long, rawText: String): AppResult<LyricsData> =
+        withContext(dispatchers.io) {
+            val now = nowMsProvider()
+            val parsed = EnhancedLrcParser.parse(
+                songId = songId,
+                rawText = rawText,
+                sourceLabel = "Manual edit",
+                sourceType = LyricsSourceType.MANUAL,
+            )
+            cacheStore.upsert(
+                LyricsCacheEntity(
+                    cacheKey = "manual_song_$songId",
+                    songId = songId,
+                    fileUriOrPath = "",
+                    source = SOURCE_MANUAL,
+                    lrclibId = null,
+                    synced = parsed.isSynchronized,
+                    content = rawText,
+                    instrumental = false,
+                    fetchedAt = now,
+                    expiresAt = null,
+                ),
+            )
+            lyricsDao.upsert(
+                LyricsEntity(
+                    songId = songId,
+                    isSynchronized = parsed.isSynchronized,
+                    rawText = rawText,
+                    sourceLabel = parsed.sourceLabel,
+                    updatedAtMs = now,
+                ),
+            )
+            AppResult.Success(parsed)
+        }
+
+    override suspend fun searchOnlineLyrics(
+        song: Song,
+        titleQuery: String,
+        artistQuery: String,
+    ): AppResult<List<LyricsSearchCandidate>> = withContext(dispatchers.io) {
+        val t = titleQuery.trim()
+        val a = artistQuery.trim()
+        if (t.isBlank() && a.isBlank()) {
+            return@withContext AppResult.Error("Enter a title or artist to search.")
+        }
+        val durSec = (song.durationMs / 1000L).toInt().coerceAtLeast(0)
+        val query = LyricsQuery(
+            title = t,
+            artist = a,
+            album = song.album.takeIf { it.isNotBlank() && !it.equals("Unknown Album", true) }.orEmpty(),
+            durationSec = durSec,
+            freeTextFallbackQuery = listOf(a, t).filter { it.isNotBlank() }.joinToString(" "),
+        )
+        runCatching {
+            val results = lyricsProvider.search(query)
+            AppResult.Success(results)
+        }.getOrElse { err ->
+            AppResult.Error("Unable to reach LRCLIB. Check your connection.", err)
+        }
+    }
+
+    override suspend fun saveManualCandidate(song: Song, candidate: LyricsSearchCandidate): AppResult<LyricsData> =
+        withContext(dispatchers.io) {
+            val prefs = prefsProvider()
+            val content = selectContent(candidate, prefs.preferSyncedLyrics)
+            val isSynced = !candidate.syncedLyrics.isNullOrBlank() && (prefs.preferSyncedLyrics || candidate.plainLyrics.isNullOrBlank())
+            val now = nowMsProvider()
+            val label = if (candidate.isInstrumental) {
+                "LRCLIB • Instrumental (Manual)"
+            } else {
+                "Manual • ${candidate.trackName}"
+            }
+
+            cacheStore.upsert(
+                LyricsCacheEntity(
+                    cacheKey = "manual_song_${song.id}",
+                    songId = song.id,
+                    fileUriOrPath = song.contentUri.ifBlank { song.filePath },
+                    source = SOURCE_MANUAL,
+                    lrclibId = candidate.id,
+                    synced = isSynced,
+                    content = content,
+                    instrumental = candidate.isInstrumental,
+                    fetchedAt = now,
+                    expiresAt = null,
+                ),
+            )
+            val parsed = EnhancedLrcParser.parse(
+                songId = song.id,
+                rawText = content,
+                sourceLabel = label,
+                sourceType = LyricsSourceType.MANUAL,
+                isInstrumental = candidate.isInstrumental,
+            )
+            AppResult.Success(parsed)
+        }
+
+    override suspend fun fetchOnlineLyrics(song: Song, customQuery: String?): AppResult<LyricsData> =
+        withContext(dispatchers.io) {
+            val baseQuery = buildLyricsQuery(song)
+            val effectiveQuery = if (!customQuery.isNullOrBlank()) {
+                val parsedCustom = LyricsNormalizer.parseFilename(customQuery)
+                LyricsQuery(
+                    title = parsedCustom.title.ifBlank { customQuery.trim() },
+                    artist = parsedCustom.artist.orEmpty(),
+                    album = baseQuery.album,
+                    durationSec = baseQuery.durationSec,
+                    featuredArtists = parsedCustom.featuredArtists,
+                    freeTextFallbackQuery = customQuery.trim(),
+                )
+            } else {
+                baseQuery
+            }
+
+            when (val res = lyricsProvider.fetchByTags(effectiveQuery)) {
+                is LyricsProviderResult.Found -> {
+                    val prefs = prefsProvider()
+                    val candidate = res.candidate
+                    val content = selectContent(candidate, prefs.preferSyncedLyrics)
+                    val synced = !candidate.syncedLyrics.isNullOrBlank() &&
+                        (prefs.preferSyncedLyrics || candidate.plainLyrics.isNullOrBlank())
+                    val now = nowMsProvider()
+                    val cacheKey = buildCacheKey(song, effectiveQuery)
+                    cacheStore.upsert(
+                        LyricsCacheEntity(
+                            cacheKey = cacheKey,
+                            songId = song.id,
+                            fileUriOrPath = song.contentUri.ifBlank { song.filePath },
+                            source = SOURCE_LRCLIB,
+                            lrclibId = candidate.id,
+                            synced = synced,
+                            content = content,
+                            instrumental = candidate.isInstrumental,
+                            fetchedAt = now,
+                            expiresAt = null,
+                        ),
+                    )
+                    val parsed = EnhancedLrcParser.parse(
+                        songId = song.id,
+                        rawText = content,
+                        sourceLabel = if (candidate.isInstrumental) "LRCLIB • Instrumental" else "LRCLIB • ${candidate.trackName}",
+                        sourceType = LyricsSourceType.LRCLIB,
+                        isInstrumental = candidate.isInstrumental,
+                    )
+                    localSource.logDebug("songId=${song.id} source=lrclib lrclibId=${candidate.id} score=${"%.3f".format(candidate.matchScore)}")
+                    AppResult.Success(parsed)
+                }
+                is LyricsProviderResult.NotFound -> {
+                    AppResult.Error("No confident match found on LRCLIB. Try Search Manually.")
+                }
+                is LyricsProviderResult.NetworkError -> {
+                    AppResult.Error(res.message, res.cause)
+                }
+            }
+        }
+
+    override suspend fun clearLyricsCache(): Int = withContext(dispatchers.io) {
+        cacheStore.clearAll()
+    }
+
+    override fun observeBatchProgress(): Flow<LyricsBatchProgress> = batchProgressFlow.asStateFlow()
+
+    override fun startBatchFetch() {
+        if (batchJob?.isActive == true) return
+        batchPaused = false
+        batchJob = repoScope.launch {
+            val allSongs = songDao.getAllSnapshot().map { it.toDomain() }
+            if (allSongs.isEmpty()) {
+                batchProgressFlow.value = LyricsBatchProgress()
+                return@launch
+            }
+            var foundCount = 0
+            var failedCount = 0
+            batchProgressFlow.value = LyricsBatchProgress(
+                isRunning = true,
+                isPaused = false,
+                processed = 0,
+                total = allSongs.size,
+                found = 0,
+                failed = 0,
+                currentTitle = allSongs.first().title,
+            )
+
+            allSongs.forEachIndexed { index, song ->
+                while (batchPaused && isActive) {
+                    batchProgressFlow.value = batchProgressFlow.value.copy(isPaused = true)
+                    delay(250L)
+                }
+                if (!isActive) return@launch
+
+                batchProgressFlow.value = batchProgressFlow.value.copy(
+                    isPaused = false,
+                    processed = index,
+                    currentTitle = song.title,
+                )
+                val res = resolveLyricsInternal(
+                    song = song,
+                    allowOnlineAutoFetch = true,
+                    bypassNonManualCache = false,
+                )
+                if (res != null && !res.isNotFound) {
+                    foundCount++
+                } else {
+                    failedCount++
+                }
+                batchProgressFlow.value = batchProgressFlow.value.copy(
+                    processed = index + 1,
+                    found = foundCount,
+                    failed = failedCount,
+                )
+                // Gentle rate limiting for batch requests
+                delay(350L)
+            }
+            batchProgressFlow.value = batchProgressFlow.value.copy(isRunning = false, isPaused = false)
+        }
+    }
+
+    override fun pauseBatchFetch() {
+        batchPaused = true
+        batchProgressFlow.value = batchProgressFlow.value.copy(isPaused = true)
+    }
+
+    override fun resumeBatchFetch() {
+        batchPaused = false
+        batchProgressFlow.value = batchProgressFlow.value.copy(isPaused = false)
+    }
+
+    override fun cancelBatchFetch() {
+        batchJob?.cancel()
+        batchJob = null
+        batchPaused = false
+        batchProgressFlow.value = LyricsBatchProgress()
+    }
+
+    internal suspend fun resolveLyricsInternal(
+        song: Song,
+        allowOnlineAutoFetch: Boolean,
+        bypassNonManualCache: Boolean,
+    ): LyricsData? {
+        val now = nowMsProvider()
+        val query = buildLyricsQuery(song)
+        val cacheKey = buildCacheKey(song, query)
+        val songFileRef = song.contentUri.ifBlank { song.filePath }
+
+        // 1. Cache lookup (Manual always wins and never expires)
+        cacheStore.getManualForSong(song.id)?.let { manual ->
+            localSource.logDebug("songId=${song.id} source=cache_manual lrclibId=${manual.lrclibId}")
+            return EnhancedLrcParser.parse(
+                songId = song.id,
+                rawText = manual.content,
+                sourceLabel = if (manual.instrumental) "Instrumental (Manual)" else "Manual",
+                sourceType = LyricsSourceType.MANUAL,
+                isInstrumental = manual.instrumental,
+                isFromCache = true,
+            )
+        }
+
+        if (!bypassNonManualCache) {
+            cacheStore.getByKey(cacheKey)?.let { cached ->
+                val sameFile = cached.fileUriOrPath.isBlank() || songFileRef.isBlank() || cached.fileUriOrPath == songFileRef
+                val expiresAt = cached.expiresAt
+                val validExpiry = expiresAt == null || expiresAt > now
+                if (sameFile && validExpiry) {
+                    localSource.logDebug("songId=${song.id} source=cache(${cached.source}) lrclibId=${cached.lrclibId}")
+                    return when (cached.source) {
+                        SOURCE_NEGATIVE -> LyricsData(
+                            songId = song.id,
+                            isSynchronized = false,
+                            lines = emptyList(),
+                            rawText = "",
+                            sourceLabel = "Not found (cached)",
+                            isFromCache = true,
+                            isNotFound = true,
+                        )
+                        else -> EnhancedLrcParser.parse(
+                            songId = song.id,
+                            rawText = cached.content,
+                            sourceLabel = sourceDisplayLabel(cached.source, cached.instrumental),
+                            sourceType = mapSourceType(cached.source),
+                            isInstrumental = cached.instrumental,
+                            isFromCache = true,
+                        )
+                    }
+                }
+            }
+
+            // Legacy v1 imported lyrics compatibility check
+            cacheStore.getLegacyForSong(song.id)?.let { legacy ->
+                return EnhancedLrcParser.parse(
+                    songId = song.id,
+                    rawText = legacy.rawText,
+                    sourceLabel = legacy.sourceLabel,
+                    sourceType = LyricsSourceType.MANUAL,
+                    isFromCache = true,
+                )
+            }
+        }
+
+        // 2. Embedded audio tags (USLT / SYLT / Vorbis LYRICS / UNSYNCEDLYRICS / MP4 ©lyr)
+        val embeddedText = localSource.readEmbeddedLyrics(song)
+        if (!embeddedText.isNullOrBlank()) {
+            val parsed = EnhancedLrcParser.parse(
+                songId = song.id,
+                rawText = embeddedText,
+                sourceLabel = "Embedded tags",
+                sourceType = LyricsSourceType.EMBEDDED,
+            )
+            cacheStore.upsert(
+                LyricsCacheEntity(
+                    cacheKey = cacheKey,
+                    songId = song.id,
+                    fileUriOrPath = songFileRef,
+                    source = SOURCE_EMBEDDED,
+                    lrclibId = null,
+                    synced = parsed.isSynchronized,
+                    content = embeddedText,
+                    instrumental = false,
+                    fetchedAt = now,
+                    expiresAt = null,
+                ),
+            )
+            localSource.logDebug("songId=${song.id} source=embedded synced=${parsed.isSynchronized} badLines=${parsed.skippedBadLines}")
+            return parsed
+        }
+
+        // 3. Local sidecar (.lrc case-insensitive, then .txt)
+        val sidecar = localSource.readSidecarLyrics(song)
+        if (sidecar != null) {
+            val (sidecarText, sidecarName) = sidecar
+            val parsed = EnhancedLrcParser.parse(
+                songId = song.id,
+                rawText = sidecarText,
+                sourceLabel = sidecarName,
+                sourceType = LyricsSourceType.LOCAL_LRC,
+            )
+            cacheStore.upsert(
+                LyricsCacheEntity(
+                    cacheKey = cacheKey,
+                    songId = song.id,
+                    fileUriOrPath = songFileRef,
+                    source = SOURCE_LRC,
+                    lrclibId = null,
+                    synced = parsed.isSynchronized,
+                    content = sidecarText,
+                    instrumental = false,
+                    fetchedAt = now,
+                    expiresAt = null,
+                ),
+            )
+            localSource.logDebug("songId=${song.id} source=sidecar synced=${parsed.isSynchronized} badLines=${parsed.skippedBadLines}")
+            return parsed
+        }
+
+        // 4 & 5. Online lookup via LRCLIB (/api/get then /api/search fallback) if enabled
+        val prefs = prefsProvider()
+        if (!allowOnlineAutoFetch || !prefs.fetchLyricsOnline) {
+            localSource.logDebug("songId=${song.id} source=offline_disabled")
+            return LyricsData(
+                songId = song.id,
+                isSynchronized = false,
+                lines = emptyList(),
+                rawText = "",
+                isNotFound = true,
+                isOfflineBlocked = true,
+            )
+        }
+
+        if (query.title.isBlank() && query.freeTextFallbackQuery.isBlank()) {
+            return storeNegativeCache(song, cacheKey, songFileRef, now)
+        }
+
+        return when (val result = lyricsProvider.fetchByTags(query)) {
+            is LyricsProviderResult.Found -> {
+                val candidate = result.candidate
+                val chosenContent = selectContent(candidate, prefs.preferSyncedLyrics)
+                val synced = !candidate.syncedLyrics.isNullOrBlank() &&
+                    (prefs.preferSyncedLyrics || candidate.plainLyrics.isNullOrBlank())
+                cacheStore.upsert(
+                    LyricsCacheEntity(
+                        cacheKey = cacheKey,
+                        songId = song.id,
+                        fileUriOrPath = songFileRef,
+                        source = SOURCE_LRCLIB,
+                        lrclibId = candidate.id,
+                        synced = synced,
+                        content = chosenContent,
+                        instrumental = candidate.isInstrumental,
+                        fetchedAt = now,
+                        expiresAt = null,
+                    ),
+                )
+                localSource.logDebug("songId=${song.id} source=lrclib lrclibId=${candidate.id} score=${"%.3f".format(candidate.matchScore)}")
+                EnhancedLrcParser.parse(
+                    songId = song.id,
+                    rawText = chosenContent,
+                    sourceLabel = if (candidate.isInstrumental) "LRCLIB • Instrumental" else "LRCLIB • ${candidate.trackName}",
+                    sourceType = LyricsSourceType.LRCLIB,
+                    isInstrumental = candidate.isInstrumental,
+                )
+            }
+            is LyricsProviderResult.NotFound -> {
+                localSource.logDebug("songId=${song.id} source=not_found")
+                storeNegativeCache(song, cacheKey, songFileRef, now)
+            }
+            is LyricsProviderResult.NetworkError -> {
+                localSource.logDebug("songId=${song.id} source=network_error")
+                LyricsData(
+                    songId = song.id,
+                    isSynchronized = false,
+                    lines = emptyList(),
+                    rawText = "",
+                    isNotFound = true,
+                    isOfflineBlocked = true,
+                )
+            }
+        }
+    }
+
+    private suspend fun storeNegativeCache(
+        song: Song,
+        cacheKey: String,
+        songFileRef: String,
+        now: Long,
+    ): LyricsData {
+        cacheStore.upsert(
+            LyricsCacheEntity(
+                cacheKey = cacheKey,
+                songId = song.id,
+                fileUriOrPath = songFileRef,
+                source = SOURCE_NEGATIVE,
+                lrclibId = null,
+                synced = false,
+                content = "",
+                instrumental = false,
+                fetchedAt = now,
+                expiresAt = now + NEGATIVE_CACHE_TTL_MS,
+            ),
+        )
+        return LyricsData(
+            songId = song.id,
+            isSynchronized = false,
+            lines = emptyList(),
+            rawText = "",
+            isNotFound = true,
+        )
+    }
+
+    internal fun buildLyricsQuery(song: Song): LyricsQuery {
+        val rawTitle = song.title.trim()
+        val rawArtist = song.artist.trim()
+        val missingTitle = rawTitle.isBlank() || rawTitle.equals("Unknown Title", ignoreCase = true)
+        val missingArtist = rawArtist.isBlank() ||
+            rawArtist.equals("Unknown Artist", ignoreCase = true) ||
+            rawArtist.equals("<unknown>", ignoreCase = true)
+
+        val parsedFile = LyricsNormalizer.parseFilename(song.fileName)
+        val effectiveTitle = if (!missingTitle) rawTitle else parsedFile.title
+        val effectiveArtist = if (!missingArtist) rawArtist else parsedFile.artist.orEmpty()
+        val effectiveAlbum = song.album
+            .takeIf { it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true) }
+            .orEmpty()
+        val durSec = (song.durationMs / 1000L).toInt().coerceAtLeast(0)
+        val fallbackQ = if (effectiveArtist.isBlank() && parsedFile.title.isNotBlank()) parsedFile.title else ""
+
+        return LyricsQuery(
+            title = effectiveTitle,
+            artist = effectiveArtist,
+            album = effectiveAlbum,
+            durationSec = durSec,
+            featuredArtists = parsedFile.featuredArtists,
+            freeTextFallbackQuery = fallbackQ,
+        )
+    }
+
+    internal fun computeCacheKey(query: LyricsQuery): String {
+        val normTitle = LyricsNormalizer.normalizeForMatch(query.title)
+        val normArtist = LyricsNormalizer.normalizeForMatch(query.artist, dropVersionTokens = false)
+        val normAlbum = LyricsNormalizer.normalizeForMatch(query.album)
+        val raw = "$normTitle|$normArtist|$normAlbum|${query.durationSec}"
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun buildCacheKey(song: Song, query: LyricsQuery): String {
+        return if (query.title.isBlank() && query.artist.isBlank()) {
+            "song_${song.id}_${song.durationMs / 1000L}"
+        } else {
+            computeCacheKey(query)
+        }
+    }
+
+    private fun selectContent(candidate: LyricsSearchCandidate, preferSynced: Boolean): String {
+        if (candidate.isInstrumental) return ""
+        return if (preferSynced) {
+            candidate.syncedLyrics?.takeIf { it.isNotBlank() } ?: candidate.plainLyrics.orEmpty()
+        } else {
+            candidate.plainLyrics?.takeIf { it.isNotBlank() } ?: candidate.syncedLyrics.orEmpty()
+        }
+    }
+
+    private fun sourceDisplayLabel(source: String, instrumental: Boolean): String = when {
+        instrumental -> "Instrumental"
+        source == SOURCE_EMBEDDED -> "Embedded tags"
+        source == SOURCE_LRC -> "Local .lrc"
+        source == SOURCE_LRCLIB -> "LRCLIB"
+        source == SOURCE_MANUAL -> "Manual"
+        else -> ""
+    }
+
+    private fun mapSourceType(source: String): LyricsSourceType = when (source) {
+        SOURCE_EMBEDDED -> LyricsSourceType.EMBEDDED
+        SOURCE_LRC -> LyricsSourceType.LOCAL_LRC
+        SOURCE_LRCLIB -> LyricsSourceType.LRCLIB
+        SOURCE_MANUAL -> LyricsSourceType.MANUAL
+        else -> LyricsSourceType.NONE
+    }
 
     private fun resolveDisplayName(uri: android.net.Uri): String? = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -115,219 +731,92 @@ class LyricsRepositoryImpl @Inject constructor(
         }
     }.getOrNull()
 
-    override suspend fun saveManualLyrics(songId: Long, rawText: String): AppResult<LyricsData> =
-        withContext(dispatchers.io) {
-            val parsed = LrcParser.parse(songId, rawText, "Edited locally")
-            lyricsDao.upsert(
-                LyricsEntity(
-                    songId = songId,
-                    isSynchronized = parsed.isSynchronized,
-                    rawText = rawText,
-                    sourceLabel = parsed.sourceLabel,
-                    updatedAtMs = System.currentTimeMillis(),
-                ),
+    private class AndroidLyricsLocalSource(
+        private val context: Context,
+    ) : LyricsLocalSource {
+
+        @OptIn(UnstableApi::class)
+        override suspend fun readEmbeddedLyrics(song: Song): String? {
+            val streamFn: () -> java.io.InputStream? = {
+                when {
+                    song.filePath.startsWith("/") && PathValidator.isSafeLocalFile(song.filePath) -> {
+                        File(song.filePath).takeIf { it.exists() && it.isFile }?.inputStream()
+                    }
+                    song.contentUri.isNotBlank() -> {
+                        runCatching { context.contentResolver.openInputStream(song.contentUri.toUri()) }.getOrNull()
+                    }
+                    else -> null
+                }
+            }
+            val direct = EmbeddedLyricsReader.readEmbeddedLyrics(
+                streamProvider = streamFn,
+                formatHint = song.audioFormat,
+                fileNameHint = song.fileName,
             )
-            AppResult.Success(parsed)
-        }
+            if (!direct.isNullOrBlank()) return direct
 
-    override suspend fun fetchOnlineLyrics(song: Song, customQuery: String?): AppResult<LyricsData> =
-        withContext(dispatchers.io) {
-            val cleanedFileQuery = LrcQueryBuilder.cleanFileNameQuery(song.fileName)
-            val metadataQuery = listOf(song.artist, song.title)
-                .map { it.trim() }
-                .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
-                .joinToString(" ")
-            val primaryQuery = customQuery?.trim()?.takeIf { it.isNotBlank() }
-                ?: cleanedFileQuery.ifBlank { metadataQuery }
-
-            if (primaryQuery.isBlank()) {
-                return@withContext AppResult.Error("No file name or title available to search")
-            }
-
-            val candidatesToTry = buildList {
-                add(primaryQuery)
-                if (customQuery.isNullOrBlank() && metadataQuery.isNotBlank() && !metadataQuery.equals(primaryQuery, ignoreCase = true)) {
-                    add(metadataQuery)
+            if (FfmpegNativeBridge.isLibraryLoaded && song.contentUri.isNotBlank()) {
+                val uri = song.contentUri.toUri()
+                val ds = DefaultDataSource.Factory(context).createDataSource()
+                val probed = FfmpegStreamBridge(ds, uri).use { bridge ->
+                    FfmpegNativeBridge.probeMetadata(bridge)
                 }
+                val embedded = probed?.lyrics?.takeIf { it.isNotBlank() }
+                if (embedded != null) return embedded
             }
-
-            var networkFailure: Throwable? = null
-            for (query in candidatesToTry) {
-                val result = runCatching { queryLrclibSearch(query) }
-                result.onFailure { networkFailure = it }
-                val records = result.getOrNull().orEmpty()
-                val best = selectBestLrclibRecord(records, song.durationMs)
-                if (best != null) {
-                    val synced = best.syncedLyrics?.trim()?.takeIf { it.isNotEmpty() }
-                    val plain = best.plainLyrics?.trim()?.takeIf { it.isNotEmpty() }
-                    val chosenText = synced ?: plain ?: continue
-                    val trackLabel = best.trackName?.takeIf { it.isNotBlank() } ?: query
-                    val sourceLabel = "LRCLIB • $trackLabel"
-                    val parsed = LrcParser.parse(song.id, chosenText, sourceLabel)
-                    lyricsDao.upsert(
-                        LyricsEntity(
-                            songId = song.id,
-                            isSynchronized = parsed.isSynchronized,
-                            rawText = chosenText,
-                            sourceLabel = sourceLabel,
-                            updatedAtMs = System.currentTimeMillis(),
-                        ),
-                    )
-                    return@withContext AppResult.Success(parsed)
-                }
-            }
-
-            if (networkFailure != null) {
-                AppResult.Error(
-                    "Unable to reach LRCLIB. Check your internet connection.",
-                    networkFailure,
-                )
-            } else {
-                AppResult.Error("No lyrics found on LRCLIB for \"$primaryQuery\". Try editing the search query.")
-            }
+            return null
         }
 
-    private fun queryLrclibSearch(query: String): List<LrclibRecord> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = URL("https://lrclib.net/api/search?q=$encoded")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 10_000
-            setRequestProperty("User-Agent", LRCLIB_USER_AGENT)
-            setRequestProperty("Accept", "application/json")
-        }
-        return try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("LRCLIB HTTP $code")
+        override suspend fun readSidecarLyrics(song: Song): Pair<String, String>? {
+            if (!song.filePath.startsWith("/") || !PathValidator.isSafeLocalFile(song.filePath)) {
+                return null
             }
-            lrclibJson.decodeFromString<List<LrclibRecord>>(body)
-        } finally {
-            conn.disconnect()
+            val audioFile = File(song.filePath)
+            val baseName = audioFile.nameWithoutExtension
+            val parent = audioFile.parentFile ?: return null
+            if (!parent.isDirectory) return null
+
+            val files = parent.listFiles() ?: return null
+            val sidecar = files.firstOrNull { f ->
+                f.isFile && f.length() in 1..512_000 &&
+                    f.name.equals("$baseName.lrc", ignoreCase = true)
+            } ?: files.firstOrNull { f ->
+                f.isFile && f.length() in 1..512_000 &&
+                    f.name.equals("$baseName.txt", ignoreCase = true)
+            } ?: return null
+
+            val bytes = runCatching { sidecar.readBytes() }.getOrNull() ?: return null
+            val decoded = EnhancedLrcParser.decodeBytes(bytes)
+            return decoded.takeIf { it.isNotBlank() }?.let { it to sidecar.name }
+        }
+
+        override fun logDebug(message: String) {
+            runCatching { android.util.Log.d("YaazhLyrics", message) }
         }
     }
-
-    private fun selectBestLrclibRecord(records: List<LrclibRecord>, songDurationMs: Long): LrclibRecord? {
-        val usable = records.filter {
-            !it.instrumental &&
-                (!it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank())
-        }
-        if (usable.isEmpty()) return null
-        val targetSec = songDurationMs / 1000.0
-        return usable.minWithOrNull(
-            compareBy<LrclibRecord> { if (!it.syncedLyrics.isNullOrBlank()) 0 else 1 }
-                .thenBy { record ->
-                    val recDur = record.duration ?: 0.0
-                    if (targetSec > 0.0 && recDur > 0.0) abs(recDur - targetSec) else 999.0
-                },
-        )
-    }
-
-    private fun decodeLrcBytes(bytes: ByteArray): String {
-        val charset: Charset = when {
-            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() -> Charsets.UTF_16LE
-            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() -> Charsets.UTF_16BE
-            else -> Charsets.UTF_8
-        }
-        return bytes.toString(charset).removePrefix("\uFEFF")
-    }
-
-    @Serializable
-    private data class LrclibRecord(
-        val id: Long = 0L,
-        val trackName: String? = null,
-        val artistName: String? = null,
-        val albumName: String? = null,
-        val duration: Double? = null,
-        val instrumental: Boolean = false,
-        val plainLyrics: String? = null,
-        val syncedLyrics: String? = null,
-    )
 
     companion object {
-        private const val LRCLIB_USER_AGENT =
-            "Yaazh Offline Music Player/1.0 (https://github.com/sureshsoudararajan/Yaazh)"
-        private val lrclibJson = Json { ignoreUnknownKeys = true }
-    }
-}
-
-object LrcQueryBuilder {
-    private val leadingTrackRegex = Regex("^\\d{1,3}[.\\-_\\s]+")
-    private val bracketTagRegex = Regex("[\\[\\(][^\\]\\)]*(320|128|kbps|flac|mp3|opus|m4a|official|audio|video|lyric|lyrics|hq|hd|remaster|feat\\.?)[\\]\\)]", RegexOption.IGNORE_CASE)
-    private val multiSpaceRegex = Regex("\\s{2,}")
-
-    fun cleanFileNameQuery(rawName: String): String {
-        if (rawName.isBlank()) return ""
-        val withoutExt = rawName.substringBeforeLast('/').substringBeforeLast('.')
-        val withoutTags = bracketTagRegex.replace(withoutExt, " ")
-        val spaced = withoutTags.replace('_', ' ').replace(multiSpaceRegex, " ").trim()
-        val withoutTrackNum = leadingTrackRegex.replace(spaced, "").trim()
-        return withoutTrackNum.trim('-', ' ', '.').trim()
+        const val SOURCE_EMBEDDED = "embedded"
+        const val SOURCE_LRC = "lrc"
+        const val SOURCE_LRCLIB = "lrclib"
+        const val SOURCE_MANUAL = "manual"
+        const val SOURCE_NEGATIVE = "negative"
+        const val NEGATIVE_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
     }
 }
 
 object LrcParser {
-    private val timestampRegex = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.,:](\\d{1,3}))?\\]")
+    fun parse(songId: Long, rawText: String, sourceLabel: String = ""): LyricsData =
+        EnhancedLrcParser.parse(songId, rawText, sourceLabel)
 
-    fun parse(songId: Long, rawText: String, sourceLabel: String = ""): LyricsData {
-        val timedLines = mutableListOf<LyricLine>()
-        val plainLines = mutableListOf<LyricLine>()
+    fun findActiveLineIndex(lines: List<LyricLine>, positionMs: Long): Int =
+        EnhancedLrcParser.findActiveLineIndex(lines, positionMs)
+}
 
-        for (rawLine in rawText.lines()) {
-            val line = rawLine.removePrefix("\uFEFF").trim()
-            if (line.isEmpty()) continue
-            val matches = timestampRegex.findAll(line).toList()
-            if (matches.isNotEmpty()) {
-                val lyricBody = timestampRegex.replace(line, "").trim()
-                for (m in matches) {
-                    val min = m.groupValues[1].toLongOrNull() ?: 0L
-                    val sec = m.groupValues[2].toLongOrNull() ?: 0L
-                    val fracStr = m.groupValues[3]
-                    val msPart = when (fracStr.length) {
-                        0 -> 0L
-                        1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
-                        2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
-                        else -> fracStr.take(3).toLongOrNull() ?: 0L
-                    }
-                    val totalMs = min * 60_000L + sec * 1000L + msPart
-                    timedLines += LyricLine(timestampMs = totalMs, text = lyricBody.ifBlank { "♪" })
-                }
-            } else if (!line.startsWith("[")) {
-                plainLines += LyricLine(timestampMs = 0L, text = line)
-            }
-        }
-
-        val isSync = timedLines.isNotEmpty()
-        val finalLines = when {
-            isSync -> timedLines.sortedBy { it.timestampMs }
-            plainLines.isNotEmpty() -> plainLines
-            else -> rawText.lines()
-                .map { it.removePrefix("\uFEFF").trim() }
-                .filter { it.isNotEmpty() }
-                .map { LyricLine(timestampMs = 0L, text = it) }
-        }
-        return LyricsData(
-            songId = songId,
-            isSynchronized = isSync,
-            lines = finalLines,
-            rawText = rawText,
-            sourceLabel = sourceLabel,
-        )
-    }
-
-    fun findActiveLineIndex(lines: List<LyricLine>, positionMs: Long): Int {
-        if (lines.isEmpty()) return -1
-        var active = -1
-        for (i in lines.indices) {
-            if (lines[i].timestampMs <= positionMs) {
-                active = i
-            } else {
-                break
-            }
-        }
-        return active
+object LrcQueryBuilder {
+    fun cleanFileNameQuery(rawName: String): String {
+        val parsed = LyricsNormalizer.parseFilename(rawName)
+        return listOfNotNull(parsed.artist, parsed.title.takeIf { it.isNotBlank() })
+            .joinToString(" - ")
     }
 }

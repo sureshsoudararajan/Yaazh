@@ -1,0 +1,243 @@
+package com.sureshsoudararajan.yaazh.data.lyrics
+
+import com.sureshsoudararajan.yaazh.core.model.LyricsSearchCandidate
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsProvider
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsProviderResult
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsQuery
+import kotlinx.coroutines.delay
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class LyricsHttpResponse(
+    val statusCode: Int,
+    val body: String,
+)
+
+interface LyricsHttpClient {
+    suspend fun get(url: String, headers: Map<String, String>): LyricsHttpResponse
+}
+
+@Singleton
+class HttpUrlConnectionLyricsHttpClient @Inject constructor() : LyricsHttpClient {
+    override suspend fun get(url: String, headers: Map<String, String>): LyricsHttpResponse {
+        var lastError: IOException? = null
+        val backoffsMs = longArrayOf(500L, 1000L)
+        for (attempt in 0..2) {
+            try {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = TIMEOUT_MS
+                    readTimeout = TIMEOUT_MS
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                }
+                val response = try {
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    LyricsHttpResponse(statusCode = code, body = body)
+                } finally {
+                    conn.disconnect()
+                }
+                // 404 is expected ("not found") and must NOT be retried.
+                if (response.statusCode == 404 || response.statusCode in 200..499) {
+                    return response
+                }
+                // Retry on 5xx
+                lastError = IOException("LRCLIB HTTP ${response.statusCode}")
+            } catch (ioe: IOException) {
+                lastError = ioe
+            }
+            if (attempt < backoffsMs.size) {
+                delay(backoffsMs[attempt])
+            }
+        }
+        throw lastError ?: IOException("Network failure")
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 10_000
+    }
+}
+
+@Singleton
+class LrclibLyricsProvider @Inject constructor(
+    private val httpClient: LyricsHttpClient,
+) : LyricsProvider {
+
+    override val providerId: String = "lrclib"
+    internal var logger: (String) -> Unit = { msg -> runCatching { android.util.Log.d("YaazhLyrics", msg) } }
+
+    override suspend fun fetchByTags(query: LyricsQuery): LyricsProviderResult {
+        val headers = defaultHeaders()
+        val hasTitle = query.title.isNotBlank()
+        val hasArtist = query.artist.isNotBlank()
+
+        // Step 4: LRCLIB /api/get when tags are available
+        if (hasTitle && hasArtist && query.durationSec in 1..3600) {
+            if (query.album.isNotBlank()) {
+                when (val exactWithAlbum = tryGetEndpoint(query, includeAlbum = true, headers = headers)) {
+                    is LyricsProviderResult.Found -> return exactWithAlbum
+                    is LyricsProviderResult.NetworkError -> return exactWithAlbum
+                    is LyricsProviderResult.NotFound -> Unit
+                }
+            }
+            when (val exactNoAlbum = tryGetEndpoint(query, includeAlbum = false, headers = headers)) {
+                is LyricsProviderResult.Found -> return exactNoAlbum
+                is LyricsProviderResult.NetworkError -> return exactNoAlbum
+                is LyricsProviderResult.NotFound -> Unit
+            }
+        }
+
+        // Step 5: LRCLIB /api/search fallback with strict match scoring
+        val candidates = try {
+            searchInternal(query, headers)
+        } catch (e: Exception) {
+            return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
+        }
+
+        val scored = candidates.mapNotNull { candidate ->
+            val breakdown = LyricsMatchScorer.score(query, candidate)
+            if (breakdown.rejectedReason != null) {
+                null
+            } else {
+                candidate.copy(matchScore = breakdown.totalScore)
+            }
+        }
+
+        val best = scored.maxWithOrNull(
+            compareBy<LyricsSearchCandidate> { it.matchScore }
+                .thenBy { if (!it.syncedLyrics.isNullOrBlank()) 1 else 0 },
+        ) ?: return LyricsProviderResult.NotFound
+
+        logger("Accepted candidate id=${best.id} source=lrclib_search score=${"%.3f".format(best.matchScore)}")
+        return LyricsProviderResult.Found(best)
+    }
+
+    override suspend fun search(query: LyricsQuery): List<LyricsSearchCandidate> {
+        val headers = defaultHeaders()
+        val raw = searchInternal(query, headers)
+        return raw.map { candidate ->
+            val breakdown = LyricsMatchScorer.score(query, candidate)
+            candidate.copy(matchScore = breakdown.totalScore)
+        }.sortedWith(
+            compareByDescending<LyricsSearchCandidate> { it.matchScore }
+                .thenByDescending { it.isSynced },
+        )
+    }
+
+    private suspend fun tryGetEndpoint(
+        query: LyricsQuery,
+        includeAlbum: Boolean,
+        headers: Map<String, String>,
+    ): LyricsProviderResult {
+        val params = buildString {
+            append("track_name=").append(urlEncode(query.title))
+            append("&artist_name=").append(urlEncode(query.artist))
+            if (includeAlbum && query.album.isNotBlank()) {
+                append("&album_name=").append(urlEncode(query.album))
+            }
+            if (query.durationSec in 1..3600) {
+                append("&duration=").append(query.durationSec)
+            }
+        }
+        val url = "$BASE_URL/api/get?$params"
+        val resp = try {
+            httpClient.get(url, headers)
+        } catch (e: Exception) {
+            return LyricsProviderResult.NetworkError("LRCLIB timeout or network error", e)
+        }
+
+        if (resp.statusCode == 404) return LyricsProviderResult.NotFound
+        if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
+            return LyricsProviderResult.NetworkError("LRCLIB HTTP ${resp.statusCode}")
+        }
+
+        val record = runCatching { json.decodeFromString<LrclibApiRecord>(resp.body) }.getOrNull()
+            ?: return LyricsProviderResult.NotFound
+        val candidate = record.toCandidate()
+        if (!hasUsablePayload(candidate)) return LyricsProviderResult.NotFound
+
+        val score = LyricsMatchScorer.score(query, candidate)
+        if (score.rejectedReason != null) {
+            logger("Rejected /api/get candidate id=${candidate.id} reason=${score.rejectedReason} score=${"%.3f".format(score.totalScore)}")
+            return LyricsProviderResult.NotFound
+        }
+        logger("Accepted /api/get candidate id=${candidate.id} source=lrclib_get score=${"%.3f".format(score.totalScore)}")
+        return LyricsProviderResult.Found(candidate.copy(matchScore = score.totalScore))
+    }
+
+    private suspend fun searchInternal(
+        query: LyricsQuery,
+        headers: Map<String, String>,
+    ): List<LyricsSearchCandidate> {
+        val url = when {
+            query.title.isNotBlank() && query.artist.isNotBlank() -> {
+                "$BASE_URL/api/search?track_name=${urlEncode(query.title)}&artist_name=${urlEncode(query.artist)}"
+            }
+            query.freeTextFallbackQuery.isNotBlank() -> {
+                "$BASE_URL/api/search?q=${urlEncode(query.freeTextFallbackQuery)}"
+            }
+            query.title.isNotBlank() -> {
+                "$BASE_URL/api/search?q=${urlEncode(query.title)}"
+            }
+            else -> return emptyList()
+        }
+
+        val resp = httpClient.get(url, headers)
+        if (resp.statusCode == 404) return emptyList()
+        if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
+            throw IOException("LRCLIB search HTTP ${resp.statusCode}")
+        }
+        val list = runCatching { json.decodeFromString<List<LrclibApiRecord>>(resp.body) }
+            .getOrDefault(emptyList())
+        return list.map { it.toCandidate() }.filter(::hasUsablePayload)
+    }
+
+    private fun hasUsablePayload(candidate: LyricsSearchCandidate): Boolean =
+        candidate.isInstrumental ||
+            !candidate.syncedLyrics.isNullOrBlank() ||
+            !candidate.plainLyrics.isNullOrBlank()
+
+    private fun LrclibApiRecord.toCandidate() = LyricsSearchCandidate(
+        id = id,
+        trackName = trackName.orEmpty(),
+        artistName = artistName.orEmpty(),
+        albumName = albumName.orEmpty(),
+        durationSec = duration ?: 0.0,
+        isSynced = !syncedLyrics.isNullOrBlank(),
+        isInstrumental = instrumental,
+        plainLyrics = plainLyrics?.takeIf { it.isNotBlank() },
+        syncedLyrics = syncedLyrics?.takeIf { it.isNotBlank() },
+    )
+
+    private fun urlEncode(value: String): String = URLEncoder.encode(value.trim(), "UTF-8")
+
+    private fun defaultHeaders(): Map<String, String> = mapOf(
+        "User-Agent" to USER_AGENT,
+        "Accept" to "application/json",
+    )
+
+    @Serializable
+    internal data class LrclibApiRecord(
+        val id: Long = 0L,
+        val trackName: String? = null,
+        val artistName: String? = null,
+        val albumName: String? = null,
+        val duration: Double? = null,
+        val instrumental: Boolean = false,
+        val plainLyrics: String? = null,
+        val syncedLyrics: String? = null,
+    )
+
+    companion object {
+        private const val BASE_URL = "https://lrclib.net"
+        private const val USER_AGENT = "Yaazh/1.0 (https://github.com/sureshsoudararajan/Yaazh)"
+        private val json = Json { ignoreUnknownKeys = true }
+    }
+}
