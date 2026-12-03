@@ -14,6 +14,7 @@ import com.sureshsoudararajan.yaazh.core.model.SortOrder
 import com.sureshsoudararajan.yaazh.core.common.AppResult
 import com.sureshsoudararajan.yaazh.domain.repository.DeleteSongsResult
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
+import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PlaylistRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
@@ -61,12 +62,15 @@ data class LibraryUiState(
     val pendingDeleteRequest: PendingDeleteRequest? = null,
     val safTreeUris: Set<String> = emptySet(),
     val excludedFolders: Set<String> = emptySet(),
+    val songIdsWithLyrics: Set<Long> = emptySet(),
+    val onlyWithLyrics: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
+    private val lyricsRepository: LyricsRepository,
     private val playbackRepository: PlaybackRepository,
     private val playlistRepository: PlaylistRepository,
     private val preferencesRepository: PreferencesRepository,
@@ -78,6 +82,7 @@ class LibraryViewModel @Inject constructor(
     private val duplicateGroups = MutableStateFlow<List<List<Song>>>(emptyList())
     private val actionMessage = MutableStateFlow<String?>(null)
     private val pendingDeleteRequest = MutableStateFlow<PendingDeleteRequest?>(null)
+    private val onlyWithLyrics = MutableStateFlow(false)
 
     private val songsForSelectedCategory = combine(
         selectedCategory,
@@ -140,8 +145,9 @@ class LibraryViewModel @Inject constructor(
         preferencesRepository.excludedFolders,
         actionMessage,
         pendingDeleteRequest,
-    ) { saf, excluded, msg, pendingDel ->
-        ExtrasData(saf, excluded, msg, pendingDel)
+        combine(lyricsRepository.observeSongIdsWithLyrics(), onlyWithLyrics) { ids, filter -> ids to filter },
+    ) { saf, excluded, msg, pendingDel, (lyricsIds, filterLyrics) ->
+        ExtrasData(saf, excluded, msg, pendingDel, lyricsIds, filterLyrics)
     }
 
     val uiState: StateFlow<LibraryUiState> = combine(
@@ -183,6 +189,8 @@ class LibraryViewModel @Inject constructor(
             pendingDeleteRequest = extras.pendingDelete,
             safTreeUris = extras.saf,
             excludedFolders = extras.excluded,
+            songIdsWithLyrics = extras.songIdsWithLyrics,
+            onlyWithLyrics = extras.onlyWithLyrics,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -336,6 +344,10 @@ class LibraryViewModel @Inject constructor(
         duplicateGroups.value = emptyList()
     }
 
+    fun toggleOnlyWithLyricsFilter() {
+        onlyWithLyrics.update { !it }
+    }
+
     fun clearActionMessage() {
         actionMessage.value = null
     }
@@ -361,5 +373,7 @@ class LibraryViewModel @Inject constructor(
         val excluded: Set<String>,
         val message: String?,
         val pendingDelete: PendingDeleteRequest?,
+        val songIdsWithLyrics: Set<Long>,
+        val onlyWithLyrics: Boolean,
     )
 }

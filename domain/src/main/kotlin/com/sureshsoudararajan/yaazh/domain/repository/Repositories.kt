@@ -193,6 +193,7 @@ interface LyricsRepository {
     suspend fun fetchOnlineLyrics(song: Song, customQuery: String? = null): AppResult<LyricsData>
     suspend fun prefetchForSong(song: Song)
     suspend fun clearLyricsCache(): Int
+    fun observeSongIdsWithLyrics(): Flow<Set<Long>>
     fun observeBatchProgress(): Flow<LyricsBatchProgress>
     fun startBatchFetch()
     fun pauseBatchFetch()

@@ -158,6 +158,17 @@ interface LyricsCacheDao {
 
     @Query("DELETE FROM lyrics_cache")
     suspend fun clearAll(): Int
+
+    @Query(
+        """
+        SELECT DISTINCT song_id FROM lyrics_cache
+        WHERE source != 'negative' AND (content != '' OR instrumental = 1)
+        UNION
+        SELECT DISTINCT song_id FROM lyrics
+        WHERE raw_text != ''
+        """
+    )
+    fun observeSongIdsWithLyrics(): Flow<List<Long>>
 }
 
 @Dao

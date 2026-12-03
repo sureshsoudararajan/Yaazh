@@ -116,6 +116,8 @@ class YaazhDatabaseTest {
         assertEquals("negative", stored?.source)
         dao.upsert(stored!!.copy(source = "manual", content = "[00:01.00]La", synced = true, expiresAt = null))
         assertEquals("manual", dao.getManualForSong(42L)?.source)
+        assertEquals(listOf(42L), dao.observeSongIdsWithLyrics().first())
         assertEquals(1, dao.clearAll())
+        assertTrue(dao.observeSongIdsWithLyrics().first().isEmpty())
     }
 }

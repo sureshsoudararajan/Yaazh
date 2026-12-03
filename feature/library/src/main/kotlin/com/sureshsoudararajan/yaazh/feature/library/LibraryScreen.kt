@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -422,7 +424,10 @@ fun LibraryRoute(
                     SongListContent(
                         songs = state.drillDownSongs,
                         selectedIds = state.selectedSongIds,
+                        songIdsWithLyrics = state.songIdsWithLyrics,
+                        onlyWithLyrics = state.onlyWithLyrics,
                         density = appearance.listDensity,
+                        onToggleOnlyWithLyrics = viewModel::toggleOnlyWithLyricsFilter,
                         onPlay = viewModel::playSongs,
                         onLongPress = viewModel::toggleSelection,
                         onToggleFavorite = viewModel::toggleFavorite,
@@ -487,6 +492,7 @@ fun LibraryRoute(
                             SongRow(
                                 song = song,
                                 selected = song.id in state.selectedSongIds,
+                                hasLyrics = song.id in state.songIdsWithLyrics,
                                 density = appearance.listDensity,
                                 onClick = {
                                     if (inSelectionMode) viewModel.toggleSelection(song.id)
@@ -653,7 +659,10 @@ fun LibraryRoute(
                             SongListContent(
                                 songs = state.songs,
                                 selectedIds = state.selectedSongIds,
+                                songIdsWithLyrics = state.songIdsWithLyrics,
+                                onlyWithLyrics = state.onlyWithLyrics,
                                 density = appearance.listDensity,
+                                onToggleOnlyWithLyrics = viewModel::toggleOnlyWithLyricsFilter,
                                 onPlay = viewModel::playSongs,
                                 onLongPress = viewModel::toggleSelection,
                                 onToggleFavorite = viewModel::toggleFavorite,
@@ -804,7 +813,10 @@ fun LibraryRoute(
 private fun SongListContent(
     songs: List<Song>,
     selectedIds: Set<Long>,
+    songIdsWithLyrics: Set<Long>,
+    onlyWithLyrics: Boolean,
     density: ListDensity,
+    onToggleOnlyWithLyrics: () -> Unit,
     onPlay: (List<Song>, Int) -> Unit,
     onLongPress: (Long) -> Unit,
     onToggleFavorite: (Long) -> Unit,
@@ -816,13 +828,20 @@ private fun SongListContent(
     onDelete: (Song) -> Unit,
     onShare: (Song) -> Unit,
 ) {
+    val lyricsCount = remember(songs, songIdsWithLyrics) {
+        songs.count { it.id in songIdsWithLyrics }
+    }
+    val displayedSongs = remember(songs, songIdsWithLyrics, onlyWithLyrics) {
+        if (onlyWithLyrics) songs.filter { it.id in songIdsWithLyrics } else songs
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp),
     ) {
         if (songs.isNotEmpty()) {
             item {
-                val totalMs = remember(songs) { songs.sumOf { it.durationMs } }
+                val totalMs = remember(displayedSongs) { displayedSongs.sumOf { it.durationMs } }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -830,54 +849,92 @@ private fun SongListContent(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column {
-                            Text(
-                                text = "${songs.size} tracks",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = Formatters.formatDuration(totalMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${displayedSongs.size} tracks",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${Formatters.formatDuration(totalMs)} • $lyricsCount with lyrics",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = { if (displayedSongs.isNotEmpty()) onPlay(displayedSongs, 0) },
+                                    enabled = displayedSongs.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Play")
+                                }
+                                OutlinedButton(
+                                    onClick = { if (displayedSongs.isNotEmpty()) onPlay(displayedSongs.shuffled(), 0) },
+                                    enabled = displayedSongs.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Shuffle")
+                                }
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(
-                                onClick = { onPlay(songs, 0) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Play")
-                            }
-                            OutlinedButton(
-                                onClick = { onPlay(songs.shuffled(), 0) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Shuffle, contentDescription = null)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Shuffle")
-                            }
+                        if (lyricsCount > 0 || onlyWithLyrics) {
+                            FilterChip(
+                                selected = onlyWithLyrics,
+                                onClick = onToggleOnlyWithLyrics,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lyrics,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        if (onlyWithLyrics) "Showing songs with lyrics ($lyricsCount)"
+                                        else "Lyrics available ($lyricsCount)",
+                                    )
+                                },
+                            )
                         }
                     }
                 }
             }
         }
-        itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+        if (onlyWithLyrics && displayedSongs.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Rounded.Lyrics,
+                    title = "No songs with lyrics yet",
+                    subtitle = "Fetch lyrics from Now Playing or Home, or import .LRC files to see them here.",
+                    actionLabel = "Show All",
+                    onActionClick = onToggleOnlyWithLyrics,
+                )
+            }
+        }
+        itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
             SongRow(
                 song = song,
                 selected = song.id in selectedIds,
+                hasLyrics = song.id in songIdsWithLyrics,
                 density = density,
                 onClick = {
-                    if (selectedIds.isNotEmpty()) onLongPress(song.id) else onPlay(songs, index)
+                    if (selectedIds.isNotEmpty()) onLongPress(song.id) else onPlay(displayedSongs, index)
                 },
                 onLongClick = { onLongPress(song.id) },
                 onToggleFavorite = { onToggleFavorite(song.id) },
@@ -898,6 +955,7 @@ private fun SongListContent(
 private fun SongRow(
     song: Song,
     selected: Boolean,
+    hasLyrics: Boolean = false,
     density: ListDensity,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -940,20 +998,54 @@ private fun SongRow(
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         supportingContent = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "${song.artist} • ${song.album}",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (density != ListDensity.COMPACT && specs.isNotBlank()) {
-                    Text(
-                        text = "$specs • ${Formatters.formatDuration(song.durationMs)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                val showSpecs = density != ListDensity.COMPACT && specs.isNotBlank()
+                if (showSpecs || hasLyrics) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (showSpecs) {
+                            Text(
+                                text = "$specs • ${Formatters.formatDuration(song.durationMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                        if (hasLyrics) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lyrics,
+                                        contentDescription = "Lyrics available",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Text(
+                                        text = "Lyrics available",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },

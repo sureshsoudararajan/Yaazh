@@ -40,7 +40,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -367,6 +370,12 @@ class LyricsRepositoryImpl @Inject constructor(
     override suspend fun clearLyricsCache(): Int = withContext(dispatchers.io) {
         cacheStore.clearAll()
     }
+
+    override fun observeSongIdsWithLyrics(): Flow<Set<Long>> =
+        lyricsCacheDao.observeSongIdsWithLyrics()
+            .map { it.toHashSet() }
+            .distinctUntilChanged()
+            .flowOn(dispatchers.default)
 
     override fun observeBatchProgress(): Flow<LyricsBatchProgress> = batchProgressFlow.asStateFlow()
 
