@@ -60,6 +60,8 @@ interface LibraryRepository {
     fun observeSongsByFolder(folderPath: String): Flow<List<Song>>
     fun observeScanProgress(): Flow<ScanProgress>
     fun observePlaybackStats(): Flow<PlaybackStats>
+    fun observeSongById(songId: Long): Flow<Song?>
+    fun observeSongCount(): Flow<Int>
 
     suspend fun getSongById(songId: Long): Song?
     suspend fun scanLibrary(forceRebuild: Boolean = false)

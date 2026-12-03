@@ -2,6 +2,9 @@ package com.sureshsoudararajan.yaazh.core.database
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sureshsoudararajan.yaazh.core.database.entity.LyricsCacheEntity
@@ -142,5 +145,145 @@ class YaazhDatabaseTest {
 
         assertEquals(1, historyDao.observeTotalPlays().first())
         assertEquals(40_000L, historyDao.observeTotalListeningTimeMs().first())
+    }
+
+    @Test
+    fun `songStatsDao increments play count separately from songs table`() = runBlocking {
+        val songDao = db.songDao()
+        val statsDao = db.songStatsDao()
+        val songId = songDao.upsert(
+            SongEntity(
+                title = "Stats Track",
+                artist = "Artist",
+                album = "Album",
+                contentUri = "content://media/stats/1",
+            ),
+        )
+        statsDao.incrementPlayCount(songId, 1000L)
+        statsDao.incrementPlayCount(songId, 2000L)
+
+        val stats = statsDao.getBySongId(songId)
+        assertEquals(2, stats?.playCount)
+        assertEquals(2000L, stats?.lastPlayedMs)
+
+        val mostPlayed = songDao.observeMostPlayed(10).first()
+        assertEquals(1, mostPlayed.size)
+        assertEquals(2, mostPlayed.first().playCount)
+        assertEquals(2000L, mostPlayed.first().lastPlayedMs)
+    }
+
+    @Test
+    fun `migration 2 to 3 moves play stats into song_stats and preserves FTS`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "yaazh_migration_2_3_test.db"
+        context.deleteDatabase(dbName)
+
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(
+                object : SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `songs` (
+                                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                `title` TEXT NOT NULL,
+                                `artist` TEXT NOT NULL,
+                                `album` TEXT NOT NULL,
+                                `album_artist` TEXT NOT NULL,
+                                `album_id` INTEGER NOT NULL,
+                                `artist_id` INTEGER NOT NULL,
+                                `genre` TEXT NOT NULL,
+                                `year` INTEGER NOT NULL,
+                                `track_number` INTEGER NOT NULL,
+                                `disc_number` INTEGER NOT NULL,
+                                `composer` TEXT NOT NULL,
+                                `duration_ms` INTEGER NOT NULL,
+                                `file_size_bytes` INTEGER NOT NULL,
+                                `file_path` TEXT NOT NULL,
+                                `content_uri` TEXT NOT NULL,
+                                `artwork_uri` TEXT,
+                                `mime_type` TEXT NOT NULL,
+                                `audio_format` TEXT NOT NULL,
+                                `codec` TEXT NOT NULL,
+                                `bitrate_kbps` INTEGER NOT NULL,
+                                `sample_rate_hz` INTEGER NOT NULL,
+                                `bit_depth` INTEGER,
+                                `channel_count` INTEGER NOT NULL,
+                                `replay_gain_track_db` REAL,
+                                `replay_gain_album_db` REAL,
+                                `date_added_sec` INTEGER NOT NULL,
+                                `date_modified_sec` INTEGER NOT NULL,
+                                `play_count` INTEGER NOT NULL,
+                                `last_played_ms` INTEGER NOT NULL,
+                                `is_favorite` INTEGER NOT NULL,
+                                `rating` INTEGER NOT NULL,
+                                `file_hash` TEXT NOT NULL
+                            )
+                            """.trimIndent(),
+                        )
+                        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_content_uri` ON `songs` (`content_uri`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_play_count` ON `songs` (`play_count`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_last_played_ms` ON `songs` (`last_played_ms`)")
+                        db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `songs_fts` USING FTS4(`title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `album_artist` TEXT NOT NULL, `genre` TEXT NOT NULL, `file_path` TEXT NOT NULL, content=`songs`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `is_smart` INTEGER NOT NULL, `smart_rule_json` TEXT, `created_at_ms` INTEGER NOT NULL, `updated_at_ms` INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlists_name` ON `playlists` (`name`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlist_id` INTEGER NOT NULL, `song_id` INTEGER NOT NULL, `position` INTEGER NOT NULL, `added_at_ms` INTEGER NOT NULL, PRIMARY KEY(`playlist_id`, `song_id`), FOREIGN KEY(`playlist_id`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`song_id`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_playlist_id_position` ON `playlist_songs` (`playlist_id`, `position`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_song_id` ON `playlist_songs` (`song_id`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `song_id` INTEGER NOT NULL, `played_at_ms` INTEGER NOT NULL, `duration_listened_ms` INTEGER NOT NULL, FOREIGN KEY(`song_id`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_song_id` ON `playback_history` (`song_id`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_played_at_ms` ON `playback_history` (`played_at_ms`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `equalizer_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `band_levels_json` TEXT NOT NULL, `is_built_in` INTEGER NOT NULL)")
+                        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_equalizer_presets_name` ON `equalizer_presets` (`name`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `lyrics` (`song_id` INTEGER NOT NULL, `is_synchronized` INTEGER NOT NULL, `raw_text` TEXT NOT NULL, `source_label` TEXT NOT NULL, `updated_at_ms` INTEGER NOT NULL, PRIMARY KEY(`song_id`), FOREIGN KEY(`song_id`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `lyrics_cache` (`cache_key` TEXT NOT NULL, `song_id` INTEGER NOT NULL, `file_uri_or_path` TEXT NOT NULL, `source` TEXT NOT NULL, `lrclib_id` INTEGER, `synced` INTEGER NOT NULL, `content` TEXT NOT NULL, `instrumental` INTEGER NOT NULL, `fetched_at` INTEGER NOT NULL, `expires_at` INTEGER, PRIMARY KEY(`cache_key`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `search_history` (`query` TEXT NOT NULL, `searched_at_ms` INTEGER NOT NULL, PRIMARY KEY(`query`))")
+
+                        db.execSQL(
+                            """
+                            INSERT INTO `songs` (
+                                `id`, `title`, `artist`, `album`, `album_artist`, `album_id`, `artist_id`,
+                                `genre`, `year`, `track_number`, `disc_number`, `composer`, `duration_ms`,
+                                `file_size_bytes`, `file_path`, `content_uri`, `artwork_uri`, `mime_type`,
+                                `audio_format`, `codec`, `bitrate_kbps`, `sample_rate_hz`, `bit_depth`,
+                                `channel_count`, `replay_gain_track_db`, `replay_gain_album_db`,
+                                `date_added_sec`, `date_modified_sec`, `play_count`, `last_played_ms`,
+                                `is_favorite`, `rating`, `file_hash`
+                            ) VALUES (
+                                7, 'Vennila', 'A. R. Rahman', 'Duet', '', 1, 2,
+                                'Soundtrack', 1994, 1, 1, '', 240000,
+                                5000000, '/Music/vennila.flac', 'content://media/7', NULL, 'audio/flac',
+                                'FLAC', 'FLAC', 900, 44100, 16, 2, NULL, NULL,
+                                100, 100, 5, 1700000000000, 1, 5, 'hash7'
+                            )
+                            """.trimIndent(),
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                },
+            )
+            .build()
+
+        FrameworkSQLiteOpenHelperFactory().create(config).writableDatabase.close()
+
+        val migratedDb = Room.databaseBuilder(context, YaazhDatabase::class.java, dbName)
+            .addMigrations(YaazhDatabase.MIGRATION_1_2, YaazhDatabase.MIGRATION_2_3)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val song = migratedDb.songDao().getById(7L)
+            assertEquals("Vennila", song?.title)
+            val stats = migratedDb.songStatsDao().getBySongId(7L)
+            assertEquals(5, stats?.playCount)
+            assertEquals(1700000000000L, stats?.lastPlayedMs)
+            val fts = migratedDb.songDao().searchSongsFts("Vennila*").first()
+            assertEquals(1, fts.size)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
     }
 }

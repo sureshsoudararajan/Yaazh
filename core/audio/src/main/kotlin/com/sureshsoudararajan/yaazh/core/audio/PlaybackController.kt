@@ -68,8 +68,15 @@ class PlaybackController @Inject constructor(
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
-    private val _diagnostics = MutableStateFlow(buildDiagnostics(0))
+    private val _diagnostics = MutableStateFlow(buildInitialDiagnostics())
     val diagnostics: StateFlow<DecoderDiagnostics> = _diagnostics.asStateFlow()
+
+    init {
+        // Populate FFmpeg native diagnostics off the main thread so startup never loads .so libraries synchronously.
+        backgroundScope.launch {
+            _diagnostics.value = buildDiagnostics(0)
+        }
+    }
 
     private var player: ExoPlayer? = null
     private var serviceStarted = false
@@ -127,6 +134,16 @@ class PlaybackController @Inject constructor(
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+
+        val prefs = playbackPreferences
+        val targetSpeed = prefs.playbackSpeed.coerceIn(0.5f, 3.0f)
+        val targetPitch = prefs.pitch.coerceIn(0.5f, 2.0f)
+        exo.skipSilenceEnabled = prefs.skipSilence
+        exo.playbackParameters = PlaybackParameters(targetSpeed, targetPitch)
+        lastAppliedAudioFocus = prefs.audioFocusBehavior
+        lastAppliedSkipSilence = prefs.skipSilence
+        lastAppliedSpeed = targetSpeed
+        lastAppliedPitch = targetPitch
 
         exo.addListener(playerListener)
         player = exo
@@ -641,6 +658,26 @@ class PlaybackController @Inject constructor(
             val friendlyMessage = AudioDecoderErrorTranslator.translate(error, currentSong?.audioFormat)
             _playbackState.update { it.copy(isPlaying = false, errorMessage = friendlyMessage) }
         }
+    }
+
+    private fun buildInitialDiagnostics(): DecoderDiagnostics {
+        val effects = audioEffectsController.state.value
+        val supported = AudioFormat.entries.filter {
+            it != AudioFormat.UNKNOWN && it.decoderTier.name == "MEDIA3_PLATFORM"
+        }
+        return DecoderDiagnostics(
+            media3Version = "1.11.1",
+            ffmpegAvailable = false,
+            ffmpegVersion = "loading…",
+            supportedFormats = supported,
+            activeAudioSessionId = 0,
+            outputSampleRateHz = 48000,
+            deviceSupportsEqualizer = effects.equalizerSupported,
+            deviceEqualizerBands = effects.bandCount,
+            deviceSupportsBassBoost = effects.bassBoostSupported,
+            deviceSupportsVirtualizer = effects.virtualizerSupported,
+            deviceSupportsLoudnessEnhancer = effects.loudnessSupported,
+        )
     }
 
     private fun buildDiagnostics(sessionId: Int): DecoderDiagnostics {

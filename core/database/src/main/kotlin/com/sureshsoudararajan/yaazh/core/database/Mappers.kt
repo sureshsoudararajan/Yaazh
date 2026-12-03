@@ -6,6 +6,7 @@ import com.sureshsoudararajan.yaazh.core.database.entity.EqualizerPresetEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.GenreAggregationRow
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.SongWithStatsRow
 import com.sureshsoudararajan.yaazh.core.model.Album
 import com.sureshsoudararajan.yaazh.core.model.Artist
 import com.sureshsoudararajan.yaazh.core.model.AudioFormat
@@ -19,7 +20,10 @@ import kotlinx.serialization.json.Json
 
 private val mapperJson = Json { ignoreUnknownKeys = true }
 
-fun SongEntity.toDomain(): Song = Song(
+fun SongEntity.toDomain(
+    playCount: Int = 0,
+    lastPlayedMs: Long = 0L,
+): Song = Song(
     id = id,
     title = title,
     artist = artist,
@@ -55,6 +59,11 @@ fun SongEntity.toDomain(): Song = Song(
     fileHash = fileHash,
 )
 
+fun SongWithStatsRow.toDomain(): Song = song.toDomain(
+    playCount = playCount,
+    lastPlayedMs = lastPlayedMs,
+)
+
 fun Song.toEntity(): SongEntity = SongEntity(
     id = id,
     title = title,
@@ -84,8 +93,6 @@ fun Song.toEntity(): SongEntity = SongEntity(
     replayGainAlbumDb = replayGainAlbumDb,
     dateAddedSec = dateAddedSec,
     dateModifiedSec = dateModifiedSec,
-    playCount = playCount,
-    lastPlayedMs = lastPlayedMs,
     isFavorite = isFavorite,
     rating = rating,
     fileHash = fileHash,

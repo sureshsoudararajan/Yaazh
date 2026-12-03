@@ -53,9 +53,9 @@ class HomeViewModel @Inject constructor(
         libraryRepository.observeRecentlyAdded(12),
         libraryRepository.observeMostPlayed(12),
         libraryRepository.observeFavorites(),
-        libraryRepository.observeSongs(),
-    ) { recPlayed, recAdded, mostPlayed, favs, all ->
-        LibraryBuckets(recPlayed, recAdded, mostPlayed, favs.take(12), all.size)
+        libraryRepository.observeSongCount(),
+    ) { recPlayed, recAdded, mostPlayed, favs, totalCount ->
+        LibraryBuckets(recPlayed, recAdded, mostPlayed, favs.take(12), totalCount)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(

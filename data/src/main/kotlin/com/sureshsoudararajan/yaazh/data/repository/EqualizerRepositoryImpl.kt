@@ -34,15 +34,15 @@ class EqualizerRepositoryImpl @Inject constructor(
     override fun observePresets(): Flow<List<EqualizerPreset>> =
         presetDao.observePresets().map { list -> list.map { it.toDomain() } }
 
-    override suspend fun setEqualizerEnabled(enabled: Boolean) {
+    override suspend fun setEqualizerEnabled(enabled: Boolean) = withContext(dispatchers.io) {
         effectsController.setEqualizerEnabled(enabled)
     }
 
-    override suspend fun setBandLevel(bandIndex: Int, levelMb: Int) {
+    override suspend fun setBandLevel(bandIndex: Int, levelMb: Int) = withContext(dispatchers.io) {
         effectsController.setBandLevel(bandIndex, levelMb)
     }
 
-    override suspend fun applyPreset(preset: EqualizerPreset) {
+    override suspend fun applyPreset(preset: EqualizerPreset) = withContext(dispatchers.io) {
         effectsController.applyPreset(preset)
     }
 
@@ -73,37 +73,37 @@ class EqualizerRepositoryImpl @Inject constructor(
             AppResult.Success(Unit)
         }
 
-    override suspend fun setBassBoost(enabled: Boolean, strength: Int) {
+    override suspend fun setBassBoost(enabled: Boolean, strength: Int) = withContext(dispatchers.io) {
         effectsController.setBassBoost(enabled, strength)
     }
 
-    override suspend fun setVirtualizer(enabled: Boolean, strength: Int) {
+    override suspend fun setVirtualizer(enabled: Boolean, strength: Int) = withContext(dispatchers.io) {
         effectsController.setVirtualizer(enabled, strength)
     }
 
-    override suspend fun setLoudnessEnhancer(enabled: Boolean, gainMb: Int) {
+    override suspend fun setLoudnessEnhancer(enabled: Boolean, gainMb: Int) = withContext(dispatchers.io) {
         effectsController.setLoudnessEnhancer(enabled, gainMb)
     }
 
-    override suspend fun setBalance(balance: Float) {
+    override suspend fun setBalance(balance: Float) = withContext(dispatchers.io) {
         val clamped = balance.coerceIn(-1f, 1f)
         playbackController.yaazhAudioProcessor.balance = clamped
         effectsController.updateDspState(balance = clamped)
         preferencesDataSource.setBalance(clamped)
     }
 
-    override suspend fun setMonoEnabled(enabled: Boolean) {
+    override suspend fun setMonoEnabled(enabled: Boolean) = withContext(dispatchers.io) {
         playbackController.yaazhAudioProcessor.monoEnabled = enabled
         effectsController.updateDspState(monoEnabled = enabled)
         preferencesDataSource.setMonoEnabled(enabled)
     }
 
-    override suspend fun setReplayGainMode(mode: ReplayGainMode) {
+    override suspend fun setReplayGainMode(mode: ReplayGainMode) = withContext(dispatchers.io) {
         effectsController.updateDspState(replayGainMode = mode)
         preferencesDataSource.setReplayGainMode(mode)
     }
 
-    override suspend fun setVolumeBoostDb(db: Float) {
+    override suspend fun setVolumeBoostDb(db: Float) = withContext(dispatchers.io) {
         val clamped = db.coerceIn(0f, 6f)
         playbackController.yaazhAudioProcessor.volumeBoostDb = clamped
         effectsController.updateDspState(volumeBoostDb = clamped)

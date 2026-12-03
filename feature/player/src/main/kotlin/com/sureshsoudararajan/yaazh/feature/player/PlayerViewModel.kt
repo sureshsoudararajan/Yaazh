@@ -20,14 +20,18 @@ import com.sureshsoudararajan.yaazh.domain.repository.PlaylistRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -63,6 +67,7 @@ class PlayerViewModel @Inject constructor(
     private val isManualSearchingFlow = MutableStateFlow(false)
     private val manualSearchErrorFlow = MutableStateFlow<String?>(null)
     private val metadataDraftFlow = MutableStateFlow<MetadataEditRequest?>(null)
+    val metadataDraft: StateFlow<MetadataEditRequest?> = metadataDraftFlow.asStateFlow()
     private val statusMessageFlow = MutableStateFlow<String?>(null)
 
     init {
@@ -95,20 +100,28 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private val songsByIdFlow = libraryRepository.observeSongs()
-        .map { songs -> songs.associateBy { it.id } }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val liveCurrentSongFlow = playbackRepository.playbackState
+        .map { it.currentSong?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { songId ->
+            if (songId == null || songId <= 0L) {
+                flowOf(null)
+            } else {
+                libraryRepository.observeSongById(songId)
+            }
+        }
         .flowOn(Dispatchers.Default)
 
     private val livePlaybackState = combine(
         playbackRepository.playbackState,
-        songsByIdFlow,
-    ) { pbState, byId ->
-        val curId = pbState.currentSong?.id
-        val liveCurrent = if (curId != null) byId[curId] ?: pbState.currentSong else null
-        if (liveCurrent == pbState.currentSong) {
-            pbState
+        liveCurrentSongFlow,
+    ) { pbState, liveSong ->
+        val cur = pbState.currentSong
+        if (cur != null && liveSong != null && liveSong.id == cur.id && liveSong != cur) {
+            pbState.copy(currentSong = liveSong)
         } else {
-            pbState.copy(currentSong = liveCurrent)
+            pbState
         }
     }.flowOn(Dispatchers.Default)
 

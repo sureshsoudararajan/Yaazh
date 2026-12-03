@@ -10,16 +10,19 @@ import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    preferencesRepository: PreferencesRepository,
+    private val preferencesRepository: PreferencesRepository,
     private val playbackRepository: PlaybackRepository,
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
+    private var startupScanTriggered = false
+
     val appearancePreferences: StateFlow<AppearancePreferences> =
         preferencesRepository.appearancePreferences.stateIn(
             scope = viewModelScope,
@@ -34,7 +37,18 @@ class MainViewModel @Inject constructor(
             initialValue = PlaybackState(),
         )
 
+    fun onStartupWithAudioPermission() {
+        if (startupScanTriggered) return
+        startupScanTriggered = true
+        viewModelScope.launch {
+            if (preferencesRepository.playbackPreferences.first().autoScanOnStartup) {
+                libraryRepository.scanLibrary(forceRebuild = false)
+            }
+        }
+    }
+
     fun onAudioPermissionGranted() {
+        startupScanTriggered = true
         viewModelScope.launch {
             libraryRepository.scanLibrary(forceRebuild = false)
         }

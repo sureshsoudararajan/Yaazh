@@ -13,6 +13,7 @@ import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistSongCrossRef
 import com.sureshsoudararajan.yaazh.core.database.entity.SearchHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.SongStatsEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -187,4 +188,30 @@ interface SearchHistoryDao {
 
     @Query("DELETE FROM search_history")
     suspend fun clearAll()
+}
+
+@Dao
+interface SongStatsDao {
+    @Query("SELECT * FROM song_stats")
+    fun observeAll(): Flow<List<SongStatsEntity>>
+
+    @Query("SELECT * FROM song_stats")
+    suspend fun getAllSnapshot(): List<SongStatsEntity>
+
+    @Query("SELECT * FROM song_stats WHERE song_id = :songId LIMIT 1")
+    suspend fun getBySongId(songId: Long): SongStatsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(stats: SongStatsEntity): Long
+
+    @Query("UPDATE song_stats SET play_count = play_count + 1, last_played_ms = :playedAtMs WHERE song_id = :songId")
+    suspend fun incrementExisting(songId: Long, playedAtMs: Long): Int
+
+    @Transaction
+    suspend fun incrementPlayCount(songId: Long, playedAtMs: Long) {
+        val inserted = insertIgnore(SongStatsEntity(songId = songId, playCount = 1, lastPlayedMs = playedAtMs))
+        if (inserted == -1L) {
+            incrementExisting(songId, playedAtMs)
+        }
+    }
 }

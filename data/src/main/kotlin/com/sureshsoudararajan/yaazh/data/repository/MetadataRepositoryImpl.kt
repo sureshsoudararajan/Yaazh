@@ -122,7 +122,7 @@ class MetadataRepositoryImpl @Inject constructor(
                 artworkUri = updatedArtUri,
                 fileSizeBytes = updatedBytes.size.toLong(),
             )
-            songDao.upsert(updatedEntity)
+            songDao.update(updatedEntity)
 
             request.lyrics?.let { lrc ->
                 lyricsDao.upsert(

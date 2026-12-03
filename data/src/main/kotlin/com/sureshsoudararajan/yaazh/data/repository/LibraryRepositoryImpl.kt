@@ -16,7 +16,9 @@ import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
 import com.sureshsoudararajan.yaazh.core.common.PathValidator
 import com.sureshsoudararajan.yaazh.core.database.dao.PlaybackHistoryDao
 import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
+import com.sureshsoudararajan.yaazh.core.database.dao.SongStatsDao
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import com.sureshsoudararajan.yaazh.core.database.toDomain
 import com.sureshsoudararajan.yaazh.core.datastore.YaazhPreferencesDataSource
 import com.sureshsoudararajan.yaazh.core.model.Album
@@ -52,6 +54,7 @@ import javax.inject.Singleton
 class LibraryRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val songDao: SongDao,
+    private val songStatsDao: SongStatsDao,
     private val playbackHistoryDao: PlaybackHistoryDao,
     private val scanner: MusicLibraryScanner,
     private val preferencesDataSource: YaazhPreferencesDataSource,
@@ -86,6 +89,11 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override fun observeSongs(sortOrder: SortOrder): Flow<List<Song>> {
+        if (sortOrder == SortOrder.PLAY_COUNT_DESC) {
+            return songDao.observeAllByPlayCountDesc()
+                .map { list -> list.map { it.toDomain() } }
+                .flowOn(dispatchers.default)
+        }
         val source = when (sortOrder) {
             SortOrder.TITLE_ASC -> songDao.observeAllByTitleAsc()
             SortOrder.TITLE_DESC -> songDao.observeAllByTitleDesc()
@@ -93,9 +101,9 @@ class LibraryRepositoryImpl @Inject constructor(
             SortOrder.ALBUM_ASC -> songDao.observeAllByAlbumAsc()
             SortOrder.DURATION_DESC -> songDao.observeAllByDurationDesc()
             SortOrder.DATE_ADDED_DESC -> songDao.observeAllByDateAddedDesc()
-            SortOrder.PLAY_COUNT_DESC -> songDao.observeAllByPlayCountDesc()
             SortOrder.YEAR_DESC -> songDao.observeAllByYearDesc()
             SortOrder.SIZE_DESC -> songDao.observeAllBySizeDesc()
+            SortOrder.PLAY_COUNT_DESC -> error("Handled above")
         }
         return source.map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
     }
@@ -204,8 +212,18 @@ class LibraryRepositoryImpl @Inject constructor(
         )
     }
 
+    override fun observeSongById(songId: Long): Flow<Song?> =
+        songDao.observeById(songId).map { it?.toDomain() }.flowOn(dispatchers.default)
+
+    override fun observeSongCount(): Flow<Int> = songDao.observeSongCount()
+
     override suspend fun getSongById(songId: Long): Song? = withContext(dispatchers.io) {
-        songDao.getById(songId)?.toDomain()
+        val entity = songDao.getById(songId) ?: return@withContext null
+        val stats = songStatsDao.getBySongId(songId)
+        entity.toDomain(
+            playCount = stats?.playCount ?: 0,
+            lastPlayedMs = stats?.lastPlayedMs ?: 0L,
+        )
     }
 
     override suspend fun scanLibrary(forceRebuild: Boolean) = withContext(dispatchers.io) {
@@ -226,7 +244,8 @@ class LibraryRepositoryImpl @Inject constructor(
             val combined = (mediaCandidates + safCandidates).distinctBy { it.contentUri }
 
             val total = combined.size
-            val pendingBatch = mutableListOf<com.sureshsoudararajan.yaazh.core.database.entity.SongEntity>()
+            val pendingInserts = mutableListOf<SongEntity>()
+            val pendingUpdates = mutableListOf<SongEntity>()
             if (forceRebuild) {
                 songDao.clearAll()
             }
@@ -239,10 +258,16 @@ class LibraryRepositoryImpl @Inject constructor(
                     existing.fileSizeBytes == candidate.fileSizeBytes
 
                 if (!unchanged) {
-                    pendingBatch += scanner.enrichCandidate(candidate, existing)
-                    if (pendingBatch.size >= 25) {
-                        songDao.upsertAll(pendingBatch.toList())
-                        pendingBatch.clear()
+                    val enriched = scanner.enrichCandidate(candidate, existing)
+                    if (existing != null && !forceRebuild) {
+                        pendingUpdates += enriched
+                    } else {
+                        pendingInserts += enriched
+                    }
+                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
+                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                        pendingInserts.clear()
+                        pendingUpdates.clear()
                     }
                 }
 
@@ -255,19 +280,19 @@ class LibraryRepositoryImpl @Inject constructor(
                 }
             }
 
-            if (pendingBatch.isNotEmpty()) {
-                songDao.upsertAll(pendingBatch)
-                pendingBatch.clear()
+            if (pendingInserts.isNotEmpty() || pendingUpdates.isNotEmpty()) {
+                songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                pendingInserts.clear()
+                pendingUpdates.clear()
             }
 
             if (!forceRebuild) {
-                val validUris = combined.map { it.contentUri }
-                val removed = if (validUris.isEmpty()) {
-                    val count = existingByUri.size
-                    songDao.clearAll()
-                    count
+                val removed = if (combined.isEmpty()) {
+                    // Guard against wiping the library when MediaStore/SAF returns empty
+                    // (e.g., revoked audio permission or temporarily unmounted storage).
+                    0
                 } else {
-                    val validSet = validUris.toHashSet()
+                    val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
                     val missingIds = existingByUri.values
                         .filter { it.contentUri !in validSet }
                         .map { it.id }
@@ -323,7 +348,7 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun recordPlayback(songId: Long, listenedMs: Long) = withContext(dispatchers.io) {
         val now = System.currentTimeMillis()
-        songDao.incrementPlayCount(songId, now)
+        songStatsDao.incrementPlayCount(songId, now)
         historyMutex.withLock {
             val rowId = playbackHistoryDao.insert(
                 PlaybackHistoryEntity(
@@ -378,7 +403,7 @@ class LibraryRepositoryImpl @Inject constructor(
                         contentUri = doc.uri.toString(),
                         filePath = doc.uri.toString(),
                     )
-                    songDao.upsert(updated)
+                    songDao.update(updated)
                     val domainSong = updated.toDomain()
                     playbackController.updateSongInQueue(domainSong)
                     return@withContext AppResult.Success(domainSong)
@@ -406,7 +431,7 @@ class LibraryRepositoryImpl @Inject constructor(
                         filePath = newFile.absolutePath,
                         title = targetName.substringBeforeLast('.'),
                     )
-                    songDao.upsert(updated)
+                    songDao.update(updated)
                     val domainSong = updated.toDomain()
                     playbackController.updateSongInQueue(domainSong)
                     return@withContext AppResult.Success(domainSong)
@@ -532,5 +557,9 @@ class LibraryRepositoryImpl @Inject constructor(
             .values
             .filter { it.size > 1 }
             .map { group -> group.map { it.toDomain() } }
+    }
+
+    private companion object {
+        const val SCAN_BATCH_SIZE = 250
     }
 }

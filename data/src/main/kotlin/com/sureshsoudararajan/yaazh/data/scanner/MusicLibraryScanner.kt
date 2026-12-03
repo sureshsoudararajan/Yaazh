@@ -324,8 +324,6 @@ class MusicLibraryScanner @Inject constructor(
             replayGainAlbumDb = existing?.replayGainAlbumDb,
             dateAddedSec = candidate.dateAddedSec,
             dateModifiedSec = candidate.dateModifiedSec,
-            playCount = existing?.playCount ?: 0,
-            lastPlayedMs = existing?.lastPlayedMs ?: 0L,
             isFavorite = existing?.isFavorite ?: false,
             rating = existing?.rating ?: 0,
             fileHash = computeQuickHash(candidate.fileSizeBytes, durationMs, title, artist),

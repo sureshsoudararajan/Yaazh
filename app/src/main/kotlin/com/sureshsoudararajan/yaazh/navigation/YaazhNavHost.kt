@@ -112,7 +112,6 @@ fun YaazhAppShell(
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val playlistViewModel: PlaylistViewModel = hiltViewModel()
     val playerViewModel: PlayerViewModel = hiltViewModel()
-    val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
     val animationsEnabled = LocalAppearancePreferences.current.animationsEnabled
 
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -293,7 +292,15 @@ fun YaazhAppShell(
         }
     }
 
-    playerUiState.metadataDraft?.let { draft ->
+    MetadataEditorOverlay(playerViewModel = playerViewModel)
+}
+
+@Composable
+private fun MetadataEditorOverlay(
+    playerViewModel: PlayerViewModel,
+) {
+    val metadataDraft by playerViewModel.metadataDraft.collectAsStateWithLifecycle()
+    metadataDraft?.let { draft ->
         MetadataEditorDialog(
             initial = draft,
             onDismiss = playerViewModel::dismissMetadataEditor,

@@ -283,6 +283,9 @@ private class FfmpegSampleStream(
             formatSent = true
             return C.RESULT_FORMAT_READ
         }
+        if (readError != null) {
+            return C.RESULT_NOTHING_READ
+        }
         if (ended) {
             buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
             return C.RESULT_BUFFER_READ
@@ -298,11 +301,9 @@ private class FfmpegSampleStream(
             buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
             return C.RESULT_BUFFER_READ
         }
-        if (bytesRead < 0) {
-            readError = IOException("Corrupted or unreadable audio stream in FFmpeg decoder")
-            ended = true
-            buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
-            return C.RESULT_BUFFER_READ
+        if (bytesRead < -1) {
+            readError = IOException("Corrupted or unreadable audio stream in FFmpeg decoder (code $bytesRead)")
+            return C.RESULT_NOTHING_READ
         }
         if (bytesRead == 0) {
             return C.RESULT_NOTHING_READ

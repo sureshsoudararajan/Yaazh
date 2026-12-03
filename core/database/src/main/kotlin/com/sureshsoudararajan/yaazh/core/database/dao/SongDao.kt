@@ -5,10 +5,12 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import com.sureshsoudararajan.yaazh.core.database.entity.AlbumAggregationRow
 import com.sureshsoudararajan.yaazh.core.database.entity.ArtistAggregationRow
 import com.sureshsoudararajan.yaazh.core.database.entity.GenreAggregationRow
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.SongWithStatsRow
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -31,8 +33,16 @@ interface SongDao {
     @Query("SELECT * FROM songs ORDER BY date_added_sec DESC")
     fun observeAllByDateAddedDesc(): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM songs ORDER BY play_count DESC, title COLLATE NOCASE ASC")
-    fun observeAllByPlayCountDesc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY COALESCE(song_stats.play_count, 0) DESC, songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeAllByPlayCountDesc(): Flow<List<SongWithStatsRow>>
 
     @Query("SELECT * FROM songs ORDER BY year DESC, title COLLATE NOCASE ASC")
     fun observeAllByYearDesc(): Flow<List<SongEntity>>
@@ -43,11 +53,29 @@ interface SongDao {
     @Query("SELECT * FROM songs ORDER BY date_added_sec DESC LIMIT :limit")
     fun observeRecentlyAdded(limit: Int): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM songs WHERE last_played_ms > 0 ORDER BY last_played_ms DESC LIMIT :limit")
-    fun observeRecentlyPlayed(limit: Int): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, song_stats.play_count AS play_count, song_stats.last_played_ms AS last_played_ms
+        FROM songs
+        INNER JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE song_stats.last_played_ms > 0
+        ORDER BY song_stats.last_played_ms DESC
+        LIMIT :limit
+        """
+    )
+    fun observeRecentlyPlayed(limit: Int): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs WHERE play_count > 0 ORDER BY play_count DESC, last_played_ms DESC LIMIT :limit")
-    fun observeMostPlayed(limit: Int): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, song_stats.play_count AS play_count, song_stats.last_played_ms AS last_played_ms
+        FROM songs
+        INNER JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE song_stats.play_count > 0
+        ORDER BY song_stats.play_count DESC, song_stats.last_played_ms DESC
+        LIMIT :limit
+        """
+    )
+    fun observeMostPlayed(limit: Int): Flow<List<SongWithStatsRow>>
 
     @Query("SELECT * FROM songs WHERE is_favorite = 1 ORDER BY title COLLATE NOCASE ASC")
     fun observeFavorites(): Flow<List<SongEntity>>
@@ -143,6 +171,9 @@ interface SongDao {
     fun searchSongsLike(query: String): Flow<List<SongEntity>>
 
     @Query("SELECT * FROM songs WHERE id = :songId LIMIT 1")
+    fun observeById(songId: Long): Flow<SongEntity?>
+
+    @Query("SELECT * FROM songs WHERE id = :songId LIMIT 1")
     suspend fun getById(songId: Long): SongEntity?
 
     @Query("SELECT * FROM songs WHERE content_uri = :contentUri LIMIT 1")
@@ -157,6 +188,18 @@ interface SongDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(song: SongEntity): Long
 
+    @Update
+    suspend fun update(song: SongEntity)
+
+    @Update
+    suspend fun updateAll(songs: List<SongEntity>)
+
+    @Transaction
+    suspend fun applyScanBatch(inserts: List<SongEntity>, updates: List<SongEntity>) {
+        if (inserts.isNotEmpty()) upsertAll(inserts)
+        if (updates.isNotEmpty()) updateAll(updates)
+    }
+
     @Query("UPDATE songs SET is_favorite = NOT is_favorite WHERE id = :songId")
     suspend fun toggleFavorite(songId: Long)
 
@@ -165,9 +208,6 @@ interface SongDao {
 
     @Query("UPDATE songs SET rating = :rating WHERE id = :songId")
     suspend fun setRating(songId: Long, rating: Int)
-
-    @Query("UPDATE songs SET play_count = play_count + 1, last_played_ms = :playedAtMs WHERE id = :songId")
-    suspend fun incrementPlayCount(songId: Long, playedAtMs: Long)
 
     @Query("DELETE FROM songs WHERE id IN (:songIds)")
     suspend fun deleteByIds(songIds: List<Long>): Int

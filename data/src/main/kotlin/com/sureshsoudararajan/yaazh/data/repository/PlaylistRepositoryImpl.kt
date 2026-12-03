@@ -6,6 +6,7 @@ import com.sureshsoudararajan.yaazh.core.common.AppResult
 import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
 import com.sureshsoudararajan.yaazh.core.database.dao.PlaylistDao
 import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
+import com.sureshsoudararajan.yaazh.core.database.dao.SongStatsDao
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistSongCrossRef
 import com.sureshsoudararajan.yaazh.core.database.toDomain
@@ -35,6 +36,7 @@ class PlaylistRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val playlistDao: PlaylistDao,
     private val songDao: SongDao,
+    private val songStatsDao: SongStatsDao,
     private val dispatchers: DispatcherProvider,
 ) : PlaylistRepository {
 
@@ -45,11 +47,36 @@ class PlaylistRepositoryImpl @Inject constructor(
             playlistDao.observePlaylists(),
             songDao.observeAllByTitleAsc(),
         ) { entities, allSongs ->
-            val domainSongs = allSongs.map { it.toDomain() }
+            val parsedSmartRules = entities.associate { entity ->
+                val rule = if (entity.isSmart) {
+                    entity.smartRuleJson?.let {
+                        runCatching { json.decodeFromString<SmartPlaylistRule>(it) }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                entity.id to rule
+            }
+            val needsStats = parsedSmartRules.values.any { rule ->
+                rule != null && rule.type in PLAY_STATS_SMART_TYPES
+            }
+            val statsBySongId = if (needsStats) {
+                songStatsDao.getAllSnapshot().associateBy { it.songId }
+            } else {
+                emptyMap()
+            }
+            val domainSongs = allSongs.map { song ->
+                val stats = statsBySongId[song.id]
+                song.toDomain(
+                    playCount = stats?.playCount ?: 0,
+                    lastPlayedMs = stats?.lastPlayedMs ?: 0L,
+                )
+            }
             entities.map { entity ->
+                val rule = parsedSmartRules[entity.id]
                 val base = entity.toDomain()
-                if (base.isSmart && base.smartRule != null) {
-                    val matched = evaluateSmartRule(base.smartRule!!, domainSongs)
+                if (base.isSmart && rule != null) {
+                    val matched = evaluateSmartRule(rule, domainSongs)
                     base.copy(
                         songCount = matched.size,
                         totalDurationMs = matched.sumOf { it.durationMs },
@@ -73,8 +100,25 @@ class PlaylistRepositoryImpl @Inject constructor(
                     runCatching { json.decodeFromString<SmartPlaylistRule>(it) }.getOrNull()
                 }
                 if (entity?.isSmart == true && rule != null) {
-                    songDao.observeAllByTitleAsc().map { songs ->
-                        evaluateSmartRule(rule, songs.map { it.toDomain() })
+                    if (rule.type in PLAY_STATS_SMART_TYPES) {
+                        combine(
+                            songDao.observeAllByTitleAsc(),
+                            songStatsDao.observeAll(),
+                        ) { songs, statsList ->
+                            val statsBySongId = statsList.associateBy { it.songId }
+                            val domainSongs = songs.map { song ->
+                                val stats = statsBySongId[song.id]
+                                song.toDomain(
+                                    playCount = stats?.playCount ?: 0,
+                                    lastPlayedMs = stats?.lastPlayedMs ?: 0L,
+                                )
+                            }
+                            evaluateSmartRule(rule, domainSongs)
+                        }
+                    } else {
+                        songDao.observeAllByTitleAsc().map { songs ->
+                            evaluateSmartRule(rule, songs.map { it.toDomain() })
+                        }
                     }
                 } else {
                     playlistDao.observePlaylistSongs(playlistId).map { list -> list.map { it.toDomain() } }
@@ -200,6 +244,12 @@ class PlaylistRepositoryImpl @Inject constructor(
         }
 
     companion object {
+        private val PLAY_STATS_SMART_TYPES = setOf(
+            SmartPlaylistType.MOST_PLAYED,
+            SmartPlaylistType.RECENTLY_PLAYED,
+            SmartPlaylistType.NEVER_PLAYED,
+        )
+
         fun evaluateSmartRule(rule: SmartPlaylistRule, songs: List<Song>): List<Song> {
             val limit = rule.limit.coerceIn(1, 500)
             return when (rule.type) {

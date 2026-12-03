@@ -1,6 +1,7 @@
 package com.sureshsoudararajan.yaazh.core.database.entity
 
 import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Fts4
@@ -16,8 +17,6 @@ import androidx.room.PrimaryKey
         Index(value = ["artist_id"]),
         Index(value = ["genre"]),
         Index(value = ["date_added_sec"]),
-        Index(value = ["play_count"]),
-        Index(value = ["last_played_ms"]),
         Index(value = ["is_favorite"]),
         Index(value = ["file_size_bytes"]),
     ],
@@ -51,11 +50,36 @@ data class SongEntity(
     @ColumnInfo(name = "replay_gain_album_db") val replayGainAlbumDb: Float? = null,
     @ColumnInfo(name = "date_added_sec") val dateAddedSec: Long = 0L,
     @ColumnInfo(name = "date_modified_sec") val dateModifiedSec: Long = 0L,
-    @ColumnInfo(name = "play_count") val playCount: Int = 0,
-    @ColumnInfo(name = "last_played_ms") val lastPlayedMs: Long = 0L,
     @ColumnInfo(name = "is_favorite") val isFavorite: Boolean = false,
     @ColumnInfo(name = "rating") val rating: Int = 0,
     @ColumnInfo(name = "file_hash") val fileHash: String = "",
+)
+
+@Entity(
+    tableName = "song_stats",
+    foreignKeys = [
+        ForeignKey(
+            entity = SongEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["song_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["play_count"]),
+        Index(value = ["last_played_ms"]),
+    ],
+)
+data class SongStatsEntity(
+    @PrimaryKey @ColumnInfo(name = "song_id") val songId: Long,
+    @ColumnInfo(name = "play_count") val playCount: Int = 0,
+    @ColumnInfo(name = "last_played_ms") val lastPlayedMs: Long = 0L,
+)
+
+data class SongWithStatsRow(
+    @Embedded val song: SongEntity,
+    @ColumnInfo(name = "play_count") val playCount: Int = 0,
+    @ColumnInfo(name = "last_played_ms") val lastPlayedMs: Long = 0L,
 )
 
 @Fts4(contentEntity = SongEntity::class)
