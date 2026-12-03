@@ -9,9 +9,9 @@ Current implementation, verification, and release readiness tracking for **Yaazh
 | **Multi-Module Architecture** | Ready | 16 Gradle modules ([settings.gradle.kts](settings.gradle.kts), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
 | **Dual-Tier Audio Engine (Media3 + FFmpeg 7.1.1)** | Ready | Tier 1 Media3 `1.11.1` + Tier 2 LGPL-2.1 FFmpeg ([scripts/build_ffmpeg_android.sh](scripts/build_ffmpeg_android.sh), [docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)) |
 | **Synced & Cascading LRCLIB Lyrics** | Ready | Room cache + embedded tags + `.lrc`/`.txt` + 3-pass fallback ([docs/lyrics.md](docs/lyrics.md)) |
-| **Native RemoteViews Widgets & Transparency** | Ready | `YaazhCompactWidgetReceiver` & `YaazhLargeWidgetReceiver` with `1%–100%` background opacity ([AndroidManifest.xml](app/src/main/AndroidManifest.xml)) |
-| **Permissions & Privacy Isolation** | Ready | Runtime Audio, Notifications, Nearby Devices (`BLUETOOTH_CONNECT`/`BLUETOOTH_SCAN`), zero telemetry ([PRIVACY.md](PRIVACY.md)) |
-| **Performance, R8 & Baseline Profile** | Ready | Debug-only `StrictMode`, `releaseLike` verified, `baseline-prof.txt` ([docs/performance.md](docs/performance.md)) |
+| **Native RemoteViews Widgets & Transparency** | Ready | `YaazhCompactWidgetReceiver` & `YaazhLargeWidgetReceiver` with sharp vector icons, density-scaled radii, and `1%–100%` opacity ([AndroidManifest.xml](app/src/main/AndroidManifest.xml)) |
+| **Permissions & Privacy Isolation** | Ready | Runtime Audio, Notifications, Nearby Devices (`BLUETOOTH_CONNECT`/`BLUETOOTH_SCAN`), zero telemetry, optional LRCLIB `INTERNET` ([PRIVACY.md](PRIVACY.md)) |
+| **Performance, R8 & Baseline Profile** | Ready | Isolated `song_stats` (`MIGRATION_2_3`), deferred FFmpeg `.so` loading, `StrictMode`, `releaseLike` verified, `baseline-prof.txt` ([docs/performance.md](docs/performance.md)) |
 | **ABI Splits & Release Signing Config** | Ready | `-PenableAbiSplits=true` per-ABI + universal builds ([app/build.gradle.kts](app/build.gradle.kts)) |
 | **GitHub Actions CI & Signed Releases** | Ready | `setup-android@v4`, NDK `27.3.13750724`, CMake `3.31.5`, `apksigner`, `SHA256SUMS.txt` ([ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml)) |
 
@@ -26,7 +26,7 @@ Current implementation, verification, and release readiness tracking for **Yaazh
 | `:core:audio` | [AudioFormatDetectorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/AudioFormatDetectorTest.kt) | Tier 1 Media3 vs Tier 2 FFmpeg codec/extension classification |
 | `:core:audio` | [YaazhAudioProcessorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/dsp/YaazhAudioProcessorTest.kt) | DSP stereo balance, mono downmix, gain/ReplayGain clamping |
 | `:core:common` | [FormattersAndValidatorTest.kt](core/common/src/test/kotlin/com/sureshsoudararajan/yaazh/core/common/FormattersAndValidatorTest.kt) | Duration/bitrate formatters and path traversal safety |
-| `:core:database` | [YaazhDatabaseTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/YaazhDatabaseTest.kt) | Room schema, FTS4 full-text queries, lyrics cache queries |
+| `:core:database` | [YaazhDatabaseTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/YaazhDatabaseTest.kt) | Room schema v3, `MIGRATION_2_3` (`song_stats`), FTS4 full-text search, lyrics cache, playback listening time |
 | `:core:model` | [AudioFormatTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/AudioFormatTest.kt) | Supported audio formats & decoder tier metadata |
 | `:core:model` | [DefaultEqualizerPresetsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/DefaultEqualizerPresetsTest.kt) | Integrity of 15 built-in equalizer presets & band curves |
 | `:core:model` | [ThemeModelsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/ThemeModelsTest.kt) | Theme presets, player/progress styles, `1%–100%` widget transparency bounds |
@@ -43,3 +43,12 @@ When pushing a `v*` tag (such as `v1.0.0`), [release.yml](.github/workflows/rele
 - **Signed Release APKs:** `yaazh-<tag>-arm64-v8a.apk`, `yaazh-<tag>-armeabi-v7a.apk`, `yaazh-<tag>-x86_64.apk`, `yaazh-<tag>-x86.apk`, `yaazh-<tag>-universal.apk`
 - **Debug APKs:** `yaazh-<tag>-arm64-v8a-debug.apk`, `yaazh-<tag>-armeabi-v7a-debug.apk`, `yaazh-<tag>-x86_64-debug.apk`, `yaazh-<tag>-x86-debug.apk`, `yaazh-<tag>-universal-debug.apk`
 - **Symbol Mapping & Checksums:** `yaazh-<tag>-mapping.txt`, `SHA256SUMS.txt`
+
+---
+
+## Recent Post-`v1.0.0` Fixes & Enhancements
+
+- **AMOLED Contrast & Library Lyrics Hint:** High-contrast icons/typography on AMOLED Now Playing (`4244294`) and "Lyrics available" badge + filter chip in Library (`58a82bc`).
+- **Listening Time & Widget Polish:** Accurate playback listening duration tracking (`53148cf`) and native vector icons + density-scaled corner radii in Compact & Large `RemoteViews` widgets.
+- **Hang & Startup Reliability:** Moved `play_count` / `last_played_ms` to `song_stats` (`MIGRATION_2_3`), replaced full-library flows in `PlayerViewModel` and `HomeViewModel`, isolated `metadataDraft` in `YaazhAppShell`, offloaded `AudioEffectsController` and startup FFmpeg `.so` diagnostics to `Dispatchers.IO`, batched scans (`250` items) with empty-scan wipe guard, wired `autoScanOnStartup`, applied saved speed/pitch/skip-silence on lazy player creation, and propagated FFmpeg read errors via `SampleStream.maybeThrowError()`.
+- **Docs & Issue Templates:** Clarified optional `INTERNET` usage for LRCLIB across About, Privacy Policy, Fastlane, and README; added `.github/ISSUE_TEMPLATE/{bug_report.md,feature_request.md,config.yml}` and embedded screenshots in `README.md`.

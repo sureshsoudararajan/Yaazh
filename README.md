@@ -27,6 +27,14 @@ Yaazh is a 16-module Jetpack Compose music player designed for local audio libra
 
 ---
 
+## Screenshots
+
+| Home | Library | Playlists | Settings |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/Home.png" alt="Yaazh Home Screen" width="210" /> | <img src="docs/screenshots/Library.png" alt="Yaazh Library Screen" width="210" /> | <img src="docs/screenshots/Playlists.png" alt="Yaazh Playlists Screen" width="210" /> | <img src="docs/screenshots/Settings.png" alt="Yaazh Settings Screen" width="210" /> |
+
+---
+
 ## Architecture Overview
 
 Yaazh follows Clean Architecture + MVVM across 16 Gradle modules with unidirectional Compose state flow and strict separation between pure Kotlin domain/models (`:core:model`, `:core:common`, `:domain`) and Android frameworks.
@@ -81,13 +89,14 @@ flowchart LR
 - **Interactive Controls:** Always-available **Get Lyrics**, **Add .LRC**, and **Paste Lyric** actions, user-drag-aware auto-scroll (`collectIsDraggedAsState`), tap-to-seek lines, fullscreen lyrics mode, adjustable text size, and a Home-screen **Fetch Lyrics** shortcut for batch library updates.
 
 ### Library, Search & Metadata Editor
-- **Incremental Local Scanner:** Coroutine-backed MediaStore + Storage Access Framework (SAF) indexer with folder exclusion filters, 13 smart/browsing categories (`All Songs`, `Albums`, `Artists`, `Albums by Artist`, `Genres`, `Folders`, `Playlists`, `Recently Added`, `Recently Played`, `Most Played`, `Favorites`, `Downloads`, `Large Files`), and M3U/M3U8 playlist import/export.
+- **Incremental Local Scanner:** Coroutine-backed MediaStore + Storage Access Framework (SAF) indexer with folder exclusion filters, `autoScanOnStartup` toggle, empty-scan wipe guard, 13 smart/browsing categories (`All Songs`, `Albums`, `Artists`, `Albums by Artist`, `Genres`, `Folders`, `Playlists`, `Recently Added`, `Recently Played`, `Most Played`, `Favorites`, `Downloads`, `Large Files`), and M3U/M3U8 playlist import/export.
+- **Lyrics Availability & Stats:** Shows a **Lyrics available** badge and filter chip on tracks with local/cached lyrics, and tracks actual playback listening duration alongside isolated `song_stats` play counts.
 - **Room FTS4 Instant Search:** Fast full-text search across tracks, artists, albums, and genres paired with audio format filter chips and synchronous `TextFieldValue` input handling to prevent fast-typing letter reordering.
 - **Background Tag & Art Editor:** View and edit ID3v2 / FLAC / MP4 metadata and embedded cover art cleanly off the main thread (`Dispatchers.IO`).
 
 ### Material 3 Customization & Home Screen Widgets
-- **Deep Personalization:** **12 theme color presets** (plus custom accent colors & Material You dynamic colors), Light / Dark / System / AMOLED Black modes, **12 Now Playing artwork styles** (Vinyl Disc, Holographic CD, Cassette Reels, Pulsing Halo, Vinyl + Sleeve, Orbit Rings, Material Card, Polaroid Frame, Hexagon Badge, Aurora Glow, Breathing Cover, Spinning Tile), **6 progress bar styles**, customizable Home sections, and list density controls.
-- **Native RemoteViews Home Widgets:** Direct `AppWidgetProvider` **Compact (`YaazhCompactWidgetReceiver`)** and **Large (`YaazhLargeWidgetReceiver`)** widgets updating instantaneously without background WorkManager constraints, complete with artwork thumbnails, audio format pill, Play/Pause/Previous/Next controls, **4 widget themes**, corner radius (`0–32 dp`), and **1%–100% background transparency** slider.
+- **Deep Personalization:** **12 theme color presets** (plus custom accent colors & Material You dynamic colors), Light / Dark / System / AMOLED Black modes (with high-contrast AMOLED Now Playing typography & controls), **12 Now Playing artwork styles** (Vinyl Disc, Holographic CD, Cassette Reels, Pulsing Halo, Vinyl + Sleeve, Orbit Rings, Material Card, Polaroid Frame, Hexagon Badge, Aurora Glow, Breathing Cover, Spinning Tile), **6 progress bar styles**, customizable Home sections, and list density controls.
+- **Native RemoteViews Home Widgets:** Direct `AppWidgetProvider` **Compact (`YaazhCompactWidgetReceiver`)** and **Large (`YaazhLargeWidgetReceiver`)** widgets with crisp native vector icons, density-scaled corner radii (`0–32 dp`), artwork thumbnails, audio format pill, Play/Pause/Previous/Next controls, **4 widget themes**, and **1%–100% background transparency** slider.
 
 ---
 
@@ -150,7 +159,8 @@ Yaazh/
 │   ├── FFMPEG_LICENSING.md      # Enabled FFmpeg demuxers/decoders & LGPL compliance
 │   ├── IMPLEMENTATION_PLAN.md   # Implementation milestones & module design
 │   ├── lyrics.md                # Synced/cascading lyrics pipeline design
-│   └── performance.md           # Profiling, StrictMode, R8, & Baseline Profile guide
+│   ├── performance.md           # Profiling, StrictMode, R8, & Baseline Profile guide
+│   └── screenshots/             # App UI screenshots (Home, Library, Playlists, Settings)
 └── .github/workflows/           # GitHub Actions CI & signed Multi-ABI Release pipelines
 ```
 
