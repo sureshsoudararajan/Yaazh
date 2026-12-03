@@ -38,10 +38,10 @@ Current implementation, verification, and release readiness tracking for **Yaazh
 
 ## Release Build Matrix (`v*` Tag)
 
-When pushing a `v*` tag (such as `v1.0.0`), [release.yml](.github/workflows/release.yml) builds and attaches all 12 release assets after `apksigner` signature verification:
+When pushing a `v*` tag (such as `v1.0.0`), [release.yml](.github/workflows/release.yml) builds and attaches all 8 release assets after `apksigner` signature verification:
 
 - **Signed Release APKs:** `yaazh-<tag>-arm64-v8a.apk`, `yaazh-<tag>-armeabi-v7a.apk`, `yaazh-<tag>-x86_64.apk`, `yaazh-<tag>-x86.apk`, `yaazh-<tag>-universal.apk`
-- **Debug APKs:** `yaazh-<tag>-arm64-v8a-debug.apk`, `yaazh-<tag>-armeabi-v7a-debug.apk`, `yaazh-<tag>-x86_64-debug.apk`, `yaazh-<tag>-x86-debug.apk`, `yaazh-<tag>-universal-debug.apk`
+- **Debug APK:** `yaazh-<tag>-debug.apk` (single universal APK containing all 4 ABIs)
 - **Symbol Mapping & Checksums:** `yaazh-<tag>-mapping.txt`, `SHA256SUMS.txt`
 
 ---

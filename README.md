@@ -113,11 +113,7 @@ Signed multi-architecture APKs, debug APKs, R8 `mapping.txt`, and `SHA256SUMS.tx
 | `yaazh-v1.0.0-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
 | `yaazh-v1.0.0-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8) |
 | `yaazh-v1.0.0-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8) |
-| `yaazh-v1.0.0-arm64-v8a-debug.apk` | 64-bit ARM debug APK (`StrictMode` enabled) | Debug |
-| `yaazh-v1.0.0-armeabi-v7a-debug.apk` | 32-bit ARM debug APK | Debug |
-| `yaazh-v1.0.0-x86_64-debug.apk` | x86_64 debug APK | Debug |
-| `yaazh-v1.0.0-x86-debug.apk` | x86 debug APK | Debug |
-| `yaazh-v1.0.0-universal-debug.apk` | Universal debug APK | Debug |
+| `yaazh-v1.0.0-debug.apk` | Single universal debug APK containing all 4 ABIs (`StrictMode` enabled) | Debug |
 | `yaazh-v1.0.0-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
 | `SHA256SUMS.txt` | Sorted SHA-256 digests covering all `.apk` & `mapping.txt` files | Integrity Manifest |
 
@@ -205,7 +201,8 @@ export RELEASE_KEYSTORE_PASSWORD="your-keystore-password"
 export RELEASE_KEY_ALIAS="your-key-alias"
 export RELEASE_KEY_PASSWORD="your-key-password"
 
-./gradlew :app:assembleRelease :app:assembleDebug -PenableAbiSplits=true --no-daemon
+./gradlew :app:assembleRelease -PenableAbiSplits=true --no-daemon
+./gradlew :app:assembleDebug --no-daemon
 ```
 
 > **Optional maintainer donation handle:** Build-time UPI QR details are intentionally not hardcoded in source control so forks never inherit an unrelated payment address. Maintainers can pass `-PyaazhDeveloperUpiId=<upi_id>` or set `YAAZH_DEVELOPER_UPI_ID` when building.
@@ -215,7 +212,7 @@ export RELEASE_KEY_PASSWORD="your-key-password"
 ## CI/CD & GitHub Actions Secrets
 
 - **Continuous Integration ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs on every push/PR to `main`. Validates the Gradle wrapper, sets up JDK 21 & Android SDK (`setup-android@v4`), installs NDK `27.3.13750724` + CMake `3.31.5`, caches Gradle & FFmpeg artifacts, executes all unit test suites and `lintDebug`, and builds `debug` + `releaseLike` APKs.
-- **Automated Signed Releases ([.github/workflows/release.yml](.github/workflows/release.yml)):** Triggered by `v*` tag pushes or manual `workflow_dispatch`. Validates secrets & semver tag format, runs tests + lint, builds signed per-ABI + universal release APKs and debug APKs (`-PenableAbiSplits=true`), verifies every release APK signature with `apksigner verify --print-certs`, packages `mapping.txt` and `SHA256SUMS.txt`, and publishes the GitHub Release.
+- **Automated Signed Releases ([.github/workflows/release.yml](.github/workflows/release.yml)):** Triggered by `v*` tag pushes or manual `workflow_dispatch`. Validates secrets & semver tag format, runs tests + lint, builds signed per-ABI + universal release APKs (`-PenableAbiSplits=true`) and a single universal debug APK, verifies every release APK signature with `apksigner verify --print-certs`, packages `mapping.txt` and `SHA256SUMS.txt`, and publishes the GitHub Release.
 - **Required Repository Secrets (4):**
   - `RELEASE_KEYSTORE_BASE64`: Base64-encoded JKS/PKCS12 signing keystore (`base64 -w 0 yaazh-release.keystore`)
   - `RELEASE_KEYSTORE_PASSWORD`: Keystore password

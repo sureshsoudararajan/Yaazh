@@ -109,13 +109,16 @@ jobs:
       - name: Run unit tests & lint before release
         run: ./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug --no-daemon --max-workers=2
 
-      - name: Build signed multi-architecture + universal release and debug APKs
+      - name: Build signed multi-architecture + universal release APKs and single debug APK
         env:
           RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/yaazh-release.keystore
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease :app:assembleDebug -PenableAbiSplits=true --no-daemon --max-workers=2
+        run: |
+          ./gradlew :app:assembleRelease -PenableAbiSplits=true --no-daemon --max-workers=2
+          rm -rf app/build/outputs/apk/debug
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2
 
       - name: Verify APK signatures and prepare release assets
         env:
@@ -148,16 +151,17 @@ jobs:
             cp -f "$apk" "dist/yaazh-${TAG}-${arch}.apk"
           done
 
-          debug_apks=(app/build/outputs/apk/debug/*.apk)
-          if [ "${#debug_apks[@]}" -eq 0 ]; then
-            echo "ERROR: No debug APKs generated." >&2
+          debug_apk="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$debug_apk" ]; then
+            echo "ERROR: Expected single debug APK at $debug_apk" >&2
             exit 1
           fi
-          for apk in "${debug_apks[@]}"; do
-            fname="$(basename "$apk")"
-            suffix="$(echo "$fname" | sed -E 's/^app-(.+)\.apk$/\1/')"
-            cp -f "$apk" "dist/yaazh-${TAG}-${suffix}.apk"
-          done
+          debug_apks=(app/build/outputs/apk/debug/*.apk)
+          if [ "${#debug_apks[@]}" -ne 1 ]; then
+            echo "ERROR: Expected 1 universal debug APK, found ${#debug_apks[@]}: ${debug_apks[*]}" >&2
+            exit 1
+          fi
+          cp -f "$debug_apk" "dist/yaazh-${TAG}-debug.apk"
 
           if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
             cp -f app/build/outputs/mapping/release/mapping.txt "dist/yaazh-${TAG}-mapping.txt"
