@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "com.sureshsoudararajan.yaazh.core.audio"
+    ndkVersion = "27.3.13750724"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
