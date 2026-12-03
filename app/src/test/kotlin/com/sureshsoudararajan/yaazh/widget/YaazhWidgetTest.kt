@@ -90,7 +90,8 @@ class YaazhWidgetTest {
             val compactView = compactRv.apply(context, FrameLayout(context))
             assertEquals("Mannavane Mannavane", compactView.findViewById<TextView>(R.id.widget_title).text.toString())
             assertEquals("S. P. Balasubrahmanyam", compactView.findViewById<TextView>(R.id.widget_subtitle).text.toString())
-            assertEquals(View.VISIBLE, compactView.findViewById<ImageView>(R.id.widget_btn_prev).visibility)
+            assertEquals(View.VISIBLE, compactView.findViewById<View>(R.id.widget_btn_prev).visibility)
+            assertEquals(View.GONE, compactView.findViewById<ImageView>(R.id.widget_thumb_icon).visibility)
 
             val largeRv = YaazhWidgetUpdater.buildLargeRemoteViews(context, playingState, appearance, null)
             val largeView = largeRv.apply(context, FrameLayout(context))
@@ -98,14 +99,15 @@ class YaazhWidgetTest {
             assertEquals("Mannavane Mannavane", largeView.findViewById<TextView>(R.id.widget_title).text.toString())
             assertEquals("S. P. Balasubrahmanyam • Thalapathi", largeView.findViewById<TextView>(R.id.widget_subtitle).text.toString())
             assertEquals("Pause", largeView.findViewById<TextView>(R.id.widget_play_label).text.toString())
+            assertEquals(View.VISIBLE, largeView.findViewById<ImageView>(R.id.widget_thumb_icon).visibility)
         }
 
         // Verify empty / idle state and hidden previous button
         val hiddenPrevAppearance = AppearancePreferences(widgetShowPreviousButton = false, widgetTransparencyPercent = 100)
         val idleLarge = YaazhWidgetUpdater.buildLargeRemoteViews(context, PlaybackState(), hiddenPrevAppearance, null)
         val idleView = idleLarge.apply(context, FrameLayout(context))
-        assertEquals("Yaazh Offline Music", idleView.findViewById<TextView>(R.id.widget_title).text.toString())
-        assertEquals(View.GONE, idleView.findViewById<ImageView>(R.id.widget_btn_prev).visibility)
+        assertEquals("Yaazh Music", idleView.findViewById<TextView>(R.id.widget_title).text.toString())
+        assertEquals(View.GONE, idleView.findViewById<View>(R.id.widget_btn_prev).visibility)
         assertEquals("Play", idleView.findViewById<TextView>(R.id.widget_play_label).text.toString())
     }
 }

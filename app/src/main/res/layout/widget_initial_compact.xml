@@ -12,18 +12,18 @@
     android:paddingBottom="8dp">
 
     <ImageView
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="@drawable/widget_initial_thumb_bg"
         android:contentDescription="@string/app_name"
-        android:padding="10dp"
+        android:padding="12dp"
         android:src="@drawable/ic_widget_music"
         android:tint="#DCE2F5" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
+        android:layout_marginStart="12dp"
         android:layout_marginEnd="8dp"
         android:layout_weight="1"
         android:orientation="vertical">
@@ -41,6 +41,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Tap to open library"
@@ -49,10 +50,11 @@
     </LinearLayout>
 
     <ImageView
-        android:layout_width="36dp"
-        android:layout_height="36dp"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:background="@drawable/widget_initial_thumb_bg"
         android:contentDescription="Play"
-        android:padding="6dp"
+        android:padding="10dp"
         android:src="@drawable/ic_widget_play"
         android:tint="#F3F4F8" />
 </LinearLayout>

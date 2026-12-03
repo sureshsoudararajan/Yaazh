@@ -17,12 +17,13 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.DrawableRes
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.DrawableCompat
+import androidx.annotation.IdRes
+import androidx.core.graphics.ColorUtils
 import com.sureshsoudararajan.yaazh.MainActivity
 import com.sureshsoudararajan.yaazh.R
 import com.sureshsoudararajan.yaazh.core.audio.PlaybackController
@@ -70,7 +71,7 @@ internal data class ResolvedWidgetColors(
     val accentContentArgb: Int,
     val badgeBgArgb: Int,
     val badgeContentArgb: Int,
-    val cornerRadiusPx: Float,
+    val cornerRadiusDp: Float,
     val showAlbum: Boolean,
     val showPrev: Boolean,
 )
@@ -84,6 +85,11 @@ internal fun resolveWidgetColors(
     val g = Color.green(accentArgb)
     val b = Color.blue(accentArgb)
     val badgeBg = Color.argb(56, r, g, b)
+    val accentContentArgb = if (ColorUtils.calculateLuminance(accentArgb) > 0.52) {
+        0xFF14151A.toInt()
+    } else {
+        Color.WHITE
+    }
 
     val transparency = appearance.widgetTransparencyPercent.coerceIn(1, 100)
     val opacityScale = if (transparency <= 1) 1f else (100 - transparency) / 99f
@@ -102,8 +108,8 @@ internal fun resolveWidgetColors(
 
     when (appearance.widgetThemeStyle) {
         WidgetThemeStyle.DARK_GLASS -> {
-            rawSurface = Color.argb(0xDF, 0x16, 0x19, 0x23)
-            rawInner = Color.argb(0x33, 0xFF, 0xFF, 0xFF)
+            rawSurface = Color.argb(0xE2, 0x16, 0x19, 0x23)
+            rawInner = Color.argb(0x2E, 0xFF, 0xFF, 0xFF)
             rawCtrl = Color.argb(0x28, 0xFF, 0xFF, 0xFF)
             titleColor = 0xFFF6F7FB.toInt()
             subColor = 0xFFB8C0D4.toInt()
@@ -111,9 +117,9 @@ internal fun resolveWidgetColors(
         WidgetThemeStyle.AMOLED_BLACK -> {
             rawSurface = 0xFF000000.toInt()
             rawInner = 0xFF14151B.toInt()
-            rawCtrl = 0xFF1F212B.toInt()
+            rawCtrl = 0xFF222530.toInt()
             titleColor = Color.WHITE
-            subColor = 0xFFA0A7B8.toInt()
+            subColor = 0xFFA4ABBC.toInt()
         }
         WidgetThemeStyle.PRIMARY_TINT -> {
             val br = (36 + (r * 0.28f)).roundToInt().coerceIn(0, 255)
@@ -121,7 +127,7 @@ internal fun resolveWidgetColors(
             val bb = (46 + (b * 0.28f)).roundToInt().coerceIn(0, 255)
             rawSurface = Color.argb(0xFF, br, bg, bb)
             rawInner = Color.argb(0x24, 0xFF, 0xFF, 0xFF)
-            rawCtrl = Color.argb(0x2E, 0xFF, 0xFF, 0xFF)
+            rawCtrl = Color.argb(0x32, 0xFF, 0xFF, 0xFF)
             titleColor = Color.WHITE
             subColor = 0xFFE0E5F2.toInt()
         }
@@ -129,13 +135,13 @@ internal fun resolveWidgetColors(
             if (useDark) {
                 rawSurface = if (appearance.themeMode == ThemeMode.AMOLED_BLACK) 0xFF050507.toInt() else 0xFF191C24.toInt()
                 rawInner = 0xFF232734.toInt()
-                rawCtrl = 0xFF2A2F3D.toInt()
+                rawCtrl = 0xFF2E3444.toInt()
                 titleColor = 0xFFF3F4F8.toInt()
                 subColor = 0xFFB0B7C6.toInt()
             } else {
                 rawSurface = 0xFFF5F6FA.toInt()
                 rawInner = 0xFFE9ECF5.toInt()
-                rawCtrl = 0xFFE2E6F2.toInt()
+                rawCtrl = 0xFFDCE1EF.toInt()
                 titleColor = 0xFF151822.toInt()
                 subColor = 0xFF555E70.toInt()
             }
@@ -149,10 +155,10 @@ internal fun resolveWidgetColors(
         titleArgb = titleColor,
         subtitleArgb = subColor,
         accentArgb = accentArgb,
-        accentContentArgb = Color.WHITE,
+        accentContentArgb = accentContentArgb,
         badgeBgArgb = badgeBg,
         badgeContentArgb = accentArgb,
-        cornerRadiusPx = (appearance.widgetCornerRadiusDp.coerceIn(0, 32) * 1.5f),
+        cornerRadiusDp = appearance.widgetCornerRadiusDp.coerceIn(0, 32).toFloat(),
         showAlbum = appearance.widgetShowAlbum,
         showPrev = appearance.widgetShowPreviousButton,
     )
@@ -169,58 +175,55 @@ private fun renderRoundedRectBitmap(
     colorArgb: Int,
     cornerRadiusPx: Float,
 ): Bitmap {
-    val bmp = Bitmap.createBitmap(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    val w = widthPx.coerceAtLeast(2)
+    val h = heightPx.coerceAtLeast(2)
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     if (Color.alpha(colorArgb) > 0) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorArgb }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            color = colorArgb
+            style = Paint.Style.FILL
+        }
+        val maxRadius = minOf(w, h) / 2f
+        val safeRadius = cornerRadiusPx.coerceIn(0f, maxRadius)
         canvas.drawRoundRect(
-            RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
-            cornerRadiusPx,
-            cornerRadiusPx,
+            RectF(0f, 0f, w.toFloat(), h.toFloat()),
+            safeRadius,
+            safeRadius,
             paint,
         )
     }
     return bmp
 }
 
-private fun renderRoundedIconBitmap(
-    context: Context,
+private fun renderCircleBitmap(
     sizePx: Int,
-    cornerRadiusPx: Float,
-    bgArgb: Int,
-    @DrawableRes iconRes: Int,
-    iconTintArgb: Int,
-    iconPaddingPx: Int,
+    colorArgb: Int,
 ): Bitmap {
-    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val s = sizePx.coerceAtLeast(2)
+    val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgArgb }
-    canvas.drawRoundRect(RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), cornerRadiusPx, cornerRadiusPx, paint)
-
-    ContextCompat.getDrawable(context, iconRes)?.mutate()?.let { rawDrawable ->
-        val wrapped = DrawableCompat.wrap(rawDrawable)
-        DrawableCompat.setTint(wrapped, iconTintArgb)
-        wrapped.setBounds(iconPaddingPx, iconPaddingPx, sizePx - iconPaddingPx, sizePx - iconPaddingPx)
-        wrapped.draw(canvas)
+    if (Color.alpha(colorArgb) > 0) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            color = colorArgb
+            style = Paint.Style.FILL
+        }
+        val radius = s / 2f
+        canvas.drawCircle(radius, radius, radius, paint)
     }
     return bmp
 }
 
-private fun renderTintedVectorBitmap(
-    context: Context,
-    sizePx: Int,
+private fun setCrispVectorIcon(
+    rv: RemoteViews,
+    @IdRes viewId: Int,
     @DrawableRes iconRes: Int,
-    iconTintArgb: Int,
-): Bitmap {
-    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    ContextCompat.getDrawable(context, iconRes)?.mutate()?.let { rawDrawable ->
-        val wrapped = DrawableCompat.wrap(rawDrawable)
-        DrawableCompat.setTint(wrapped, iconTintArgb)
-        wrapped.setBounds(0, 0, sizePx, sizePx)
-        wrapped.draw(canvas)
-    }
-    return bmp
+    tintArgb: Int,
+) {
+    rv.setImageViewResource(viewId, iconRes)
+    val opaque = Color.rgb(Color.red(tintArgb), Color.green(tintArgb), Color.blue(tintArgb))
+    rv.setInt(viewId, "setColorFilter", opaque)
+    rv.setInt(viewId, "setImageAlpha", Color.alpha(tintArgb))
 }
 
 private suspend fun loadRoundedArtworkBitmap(
@@ -240,12 +243,8 @@ private suspend fun loadRoundedArtworkBitmap(
                 if (File(artworkUri).exists()) decodeSampledFile(artworkUri, sizePx) else null
             }
             else -> {
-                context.contentResolver.openInputStream(Uri.parse(artworkUri))?.use { stream ->
-                    val opts = BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                    }
-                    BitmapFactory.decodeStream(stream, null, opts)
-                }
+                val parsedUri = Uri.parse(artworkUri)
+                decodeSampledContentUri(context, parsedUri, sizePx)
             }
         } ?: return@runCatching null
 
@@ -253,7 +252,7 @@ private suspend fun loadRoundedArtworkBitmap(
         if (scaled !== raw) raw.recycle()
         val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val rect = Rect(0, 0, sizePx, sizePx)
         val rectF = RectF(rect)
         canvas.drawARGB(0, 0, 0, 0)
@@ -265,12 +264,34 @@ private suspend fun loadRoundedArtworkBitmap(
     }.getOrNull()
 }
 
+private fun decodeSampledContentUri(context: Context, uri: Uri, targetSize: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, bounds)
+    }
+    var sample = 1
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+        while (bounds.outWidth / sample > targetSize * 2 || bounds.outHeight / sample > targetSize * 2) {
+            sample *= 2
+        }
+    }
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    return context.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, opts)
+    }
+}
+
 private fun decodeSampledFile(path: String, targetSize: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     var sample = 1
-    while (bounds.outWidth / sample > targetSize * 2 || bounds.outHeight / sample > targetSize * 2) {
-        sample *= 2
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+        while (bounds.outWidth / sample > targetSize * 2 || bounds.outHeight / sample > targetSize * 2) {
+            sample *= 2
+        }
     }
     val opts = BitmapFactory.Options().apply {
         inSampleSize = sample
@@ -287,6 +308,19 @@ abstract class BaseYaazhWidgetReceiver : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
+        val pendingResult = runCatching { goAsync() }.getOrNull()
+        YaazhWidgetUpdater.refreshFromEntryPoint(context) {
+            runCatching { pendingResult?.finish() }
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
         val pendingResult = runCatching { goAsync() }.getOrNull()
         YaazhWidgetUpdater.refreshFromEntryPoint(context) {
             runCatching { pendingResult?.finish() }
@@ -391,23 +425,44 @@ object YaazhWidgetUpdater {
         val largeIds = manager.getAppWidgetIds(ComponentName(appCtx, YaazhLargeWidgetReceiver::class.java))
         if (compactIds.isEmpty() && largeIds.isEmpty()) return@withLock
 
+        val density = appCtx.resources.displayMetrics.density.coerceAtLeast(3f)
         val artworkUri = state.currentSong?.artworkUri
-        val thumbCompact = loadRoundedArtworkBitmap(appCtx, artworkUri, sizePx = 96, radiusPx = 22f)
+        val thumbCompact = if (compactIds.isNotEmpty()) {
+            loadRoundedArtworkBitmap(
+                context = appCtx,
+                artworkUri = artworkUri,
+                sizePx = (48f * density).roundToInt(),
+                radiusPx = 14f * density,
+            )
+        } else {
+            null
+        }
         val thumbLarge = if (largeIds.isNotEmpty()) {
-            loadRoundedArtworkBitmap(appCtx, artworkUri, sizePx = 144, radiusPx = 30f)
+            loadRoundedArtworkBitmap(
+                context = appCtx,
+                artworkUri = artworkUri,
+                sizePx = (76f * density).roundToInt(),
+                radiusPx = 18f * density,
+            )
         } else {
             null
         }
 
         if (compactIds.isNotEmpty()) {
-            val compactRv = buildCompactRemoteViews(appCtx, state, appearance, thumbCompact)
             compactIds.forEach { id ->
+                val opts = manager.getAppWidgetOptions(id)
+                val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(200)
+                val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 72).coerceAtLeast(56)
+                val compactRv = buildCompactRemoteViews(appCtx, state, appearance, thumbCompact, widthDp, heightDp)
                 runCatching { manager.updateAppWidget(id, compactRv) }
             }
         }
         if (largeIds.isNotEmpty()) {
-            val largeRv = buildLargeRemoteViews(appCtx, state, appearance, thumbLarge)
             largeIds.forEach { id ->
+                val opts = manager.getAppWidgetOptions(id)
+                val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(220)
+                val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 164).coerceAtLeast(110)
+                val largeRv = buildLargeRemoteViews(appCtx, state, appearance, thumbLarge, widthDp, heightDp)
                 runCatching { manager.updateAppWidget(id, largeRv) }
             }
         }
@@ -418,7 +473,10 @@ object YaazhWidgetUpdater {
         state: PlaybackState,
         appearance: AppearancePreferences,
         artBitmap: Bitmap?,
+        widthDp: Int = 320,
+        heightDp: Int = 72,
     ): RemoteViews {
+        val density = context.resources.displayMetrics.density.coerceAtLeast(3f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val style = resolveWidgetColors(appearance, isNight)
@@ -427,56 +485,56 @@ object YaazhWidgetUpdater {
         val rv = RemoteViews(context.packageName, R.layout.widget_live_compact)
         rv.setImageViewBitmap(
             R.id.widget_bg,
-            renderRoundedRectBitmap(280, 76, style.surfaceArgb, style.cornerRadiusPx),
+            renderRoundedRectBitmap(
+                widthPx = (widthDp * density).roundToInt(),
+                heightPx = (heightDp * density).roundToInt(),
+                colorArgb = style.surfaceArgb,
+                cornerRadiusPx = style.cornerRadiusDp * density,
+            ),
         )
 
-        val thumb = artBitmap ?: renderRoundedIconBitmap(
-            context = context,
-            sizePx = 96,
-            cornerRadiusPx = 22f,
-            bgArgb = style.badgeBgArgb,
-            iconRes = R.drawable.ic_widget_music,
-            iconTintArgb = style.badgeContentArgb,
-            iconPaddingPx = 22,
-        )
-        rv.setImageViewBitmap(R.id.widget_thumb, thumb)
+        val thumbPx = (48f * density).roundToInt()
+        if (artBitmap != null) {
+            rv.setImageViewBitmap(R.id.widget_thumb, artBitmap)
+            rv.setViewVisibility(R.id.widget_thumb_icon, View.GONE)
+        } else {
+            rv.setImageViewBitmap(
+                R.id.widget_thumb,
+                renderRoundedRectBitmap(thumbPx, thumbPx, style.badgeBgArgb, 14f * density),
+            )
+            rv.setViewVisibility(R.id.widget_thumb_icon, View.VISIBLE)
+            setCrispVectorIcon(rv, R.id.widget_thumb_icon, R.drawable.ic_widget_music, style.badgeContentArgb)
+        }
 
         rv.setTextViewText(R.id.widget_title, song?.title ?: "Yaazh Music")
         rv.setTextColor(R.id.widget_title, style.titleArgb)
         rv.setTextViewText(R.id.widget_subtitle, song?.artist ?: "Tap to open library")
         rv.setTextColor(R.id.widget_subtitle, style.subtitleArgb)
 
+        val prevSizePx = (36f * density).roundToInt()
         rv.setViewVisibility(R.id.widget_btn_prev, if (style.showPrev) View.VISIBLE else View.GONE)
         if (style.showPrev) {
             rv.setImageViewBitmap(
-                R.id.widget_btn_prev,
-                renderRoundedIconBitmap(
-                    context = context,
-                    sizePx = 68,
-                    cornerRadiusPx = 34f,
-                    bgArgb = style.controlBtnArgb,
-                    iconRes = R.drawable.ic_widget_prev,
-                    iconTintArgb = style.titleArgb,
-                    iconPaddingPx = 16,
-                ),
+                R.id.widget_btn_prev_bg,
+                renderCircleBitmap(prevSizePx, style.controlBtnArgb),
             )
+            setCrispVectorIcon(rv, R.id.widget_btn_prev_icon, R.drawable.ic_widget_prev, style.titleArgb)
             rv.setOnClickPendingIntent(
                 R.id.widget_btn_prev,
                 broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_PREVIOUS, 101),
             )
         }
 
+        val playSizePx = (42f * density).roundToInt()
         rv.setImageViewBitmap(
-            R.id.widget_btn_play,
-            renderRoundedIconBitmap(
-                context = context,
-                sizePx = 80,
-                cornerRadiusPx = 40f,
-                bgArgb = style.accentArgb,
-                iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-                iconTintArgb = style.accentContentArgb,
-                iconPaddingPx = 18,
-            ),
+            R.id.widget_btn_play_bg,
+            renderCircleBitmap(playSizePx, style.accentArgb),
+        )
+        setCrispVectorIcon(
+            rv = rv,
+            viewId = R.id.widget_btn_play_icon,
+            iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+            tintArgb = style.accentContentArgb,
         )
         rv.setOnClickPendingIntent(
             R.id.widget_btn_play,
@@ -484,17 +542,10 @@ object YaazhWidgetUpdater {
         )
 
         rv.setImageViewBitmap(
-            R.id.widget_btn_next,
-            renderRoundedIconBitmap(
-                context = context,
-                sizePx = 68,
-                cornerRadiusPx = 34f,
-                bgArgb = style.controlBtnArgb,
-                iconRes = R.drawable.ic_widget_next,
-                iconTintArgb = style.titleArgb,
-                iconPaddingPx = 16,
-            ),
+            R.id.widget_btn_next_bg,
+            renderCircleBitmap(prevSizePx, style.controlBtnArgb),
         )
+        setCrispVectorIcon(rv, R.id.widget_btn_next_icon, R.drawable.ic_widget_next, style.titleArgb)
         rv.setOnClickPendingIntent(
             R.id.widget_btn_next,
             broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_NEXT, 103),
@@ -509,7 +560,10 @@ object YaazhWidgetUpdater {
         state: PlaybackState,
         appearance: AppearancePreferences,
         artBitmap: Bitmap?,
+        widthDp: Int = 320,
+        heightDp: Int = 164,
     ): RemoteViews {
+        val density = context.resources.displayMetrics.density.coerceAtLeast(3f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val style = resolveWidgetColors(appearance, isNight)
@@ -518,28 +572,40 @@ object YaazhWidgetUpdater {
         val rv = RemoteViews(context.packageName, R.layout.widget_live_large)
         rv.setImageViewBitmap(
             R.id.widget_bg,
-            renderRoundedRectBitmap(280, 150, style.surfaceArgb, style.cornerRadiusPx),
+            renderRoundedRectBitmap(
+                widthPx = (widthDp * density).roundToInt(),
+                heightPx = (heightDp * density).roundToInt(),
+                colorArgb = style.surfaceArgb,
+                cornerRadiusPx = style.cornerRadiusDp * density,
+            ),
         )
 
-        val thumb = artBitmap ?: renderRoundedIconBitmap(
-            context = context,
-            sizePx = 144,
-            cornerRadiusPx = 32f,
-            bgArgb = style.badgeBgArgb,
-            iconRes = R.drawable.ic_widget_music,
-            iconTintArgb = style.badgeContentArgb,
-            iconPaddingPx = 34,
-        )
-        rv.setImageViewBitmap(R.id.widget_thumb, thumb)
+        val thumbPx = (76f * density).roundToInt()
+        if (artBitmap != null) {
+            rv.setImageViewBitmap(R.id.widget_thumb, artBitmap)
+            rv.setViewVisibility(R.id.widget_thumb_icon, View.GONE)
+        } else {
+            rv.setImageViewBitmap(
+                R.id.widget_thumb,
+                renderRoundedRectBitmap(thumbPx, thumbPx, style.badgeBgArgb, 18f * density),
+            )
+            rv.setViewVisibility(R.id.widget_thumb_icon, View.VISIBLE)
+            setCrispVectorIcon(rv, R.id.widget_thumb_icon, R.drawable.ic_widget_music, style.badgeContentArgb)
+        }
 
         rv.setImageViewBitmap(
             R.id.widget_badge_bg,
-            renderRoundedRectBitmap(96, 28, style.badgeBgArgb, 10f),
+            renderRoundedRectBitmap(
+                widthPx = (96f * density).roundToInt(),
+                heightPx = (20f * density).roundToInt(),
+                colorArgb = style.badgeBgArgb,
+                cornerRadiusPx = 10f * density,
+            ),
         )
         rv.setTextViewText(R.id.widget_badge, song?.audioFormat?.displayName ?: "OFFLINE AUDIO")
         rv.setTextColor(R.id.widget_badge, style.badgeContentArgb)
 
-        rv.setTextViewText(R.id.widget_title, song?.title ?: "Yaazh Offline Music")
+        rv.setTextViewText(R.id.widget_title, song?.title ?: "Yaazh Music")
         rv.setTextColor(R.id.widget_title, style.titleArgb)
 
         val subText = if (song == null) {
@@ -552,43 +618,47 @@ object YaazhWidgetUpdater {
         rv.setTextViewText(R.id.widget_subtitle, subText)
         rv.setTextColor(R.id.widget_subtitle, style.subtitleArgb)
 
+        val innerWidthDp = (widthDp - 28).coerceAtLeast(180)
         rv.setImageViewBitmap(
             R.id.widget_inner_bg,
-            renderRoundedRectBitmap(240, 56, style.innerArgb, 22f),
+            renderRoundedRectBitmap(
+                widthPx = (innerWidthDp * density).roundToInt(),
+                heightPx = (56f * density).roundToInt(),
+                colorArgb = style.innerArgb,
+                cornerRadiusPx = 18f * density,
+            ),
         )
 
+        val ctrlSizePx = (40f * density).roundToInt()
         rv.setViewVisibility(R.id.widget_btn_prev, if (style.showPrev) View.VISIBLE else View.GONE)
         if (style.showPrev) {
             rv.setImageViewBitmap(
-                R.id.widget_btn_prev,
-                renderRoundedIconBitmap(
-                    context = context,
-                    sizePx = 80,
-                    cornerRadiusPx = 40f,
-                    bgArgb = style.controlBtnArgb,
-                    iconRes = R.drawable.ic_widget_prev,
-                    iconTintArgb = style.titleArgb,
-                    iconPaddingPx = 18,
-                ),
+                R.id.widget_btn_prev_bg,
+                renderCircleBitmap(ctrlSizePx, style.controlBtnArgb),
             )
+            setCrispVectorIcon(rv, R.id.widget_btn_prev_icon, R.drawable.ic_widget_prev, style.titleArgb)
             rv.setOnClickPendingIntent(
                 R.id.widget_btn_prev,
                 broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_PREVIOUS, 201),
             )
         }
 
+        val pillWidthDp = (innerWidthDp - (if (style.showPrev) 124 else 72)).coerceAtLeast(110)
+        val pillHeightPx = (42f * density).roundToInt()
         rv.setImageViewBitmap(
             R.id.widget_play_pill_bg,
-            renderRoundedRectBitmap(140, 48, style.accentArgb, 24f),
-        )
-        rv.setImageViewBitmap(
-            R.id.widget_play_icon,
-            renderTintedVectorBitmap(
-                context = context,
-                sizePx = 44,
-                iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-                iconTintArgb = style.accentContentArgb,
+            renderRoundedRectBitmap(
+                widthPx = (pillWidthDp * density).roundToInt(),
+                heightPx = pillHeightPx,
+                colorArgb = style.accentArgb,
+                cornerRadiusPx = pillHeightPx / 2f,
             ),
+        )
+        setCrispVectorIcon(
+            rv = rv,
+            viewId = R.id.widget_play_icon,
+            iconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+            tintArgb = style.accentContentArgb,
         )
         rv.setTextViewText(R.id.widget_play_label, if (state.isPlaying) "Pause" else "Play")
         rv.setTextColor(R.id.widget_play_label, style.accentContentArgb)
@@ -598,17 +668,10 @@ object YaazhWidgetUpdater {
         )
 
         rv.setImageViewBitmap(
-            R.id.widget_btn_next,
-            renderRoundedIconBitmap(
-                context = context,
-                sizePx = 80,
-                cornerRadiusPx = 40f,
-                bgArgb = style.controlBtnArgb,
-                iconRes = R.drawable.ic_widget_next,
-                iconTintArgb = style.titleArgb,
-                iconPaddingPx = 18,
-            ),
+            R.id.widget_btn_next_bg,
+            renderCircleBitmap(ctrlSizePx, style.controlBtnArgb),
         )
+        setCrispVectorIcon(rv, R.id.widget_btn_next_icon, R.drawable.ic_widget_next, style.titleArgb)
         rv.setOnClickPendingIntent(
             R.id.widget_btn_next,
             broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_NEXT, 203),
