@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -83,6 +84,9 @@ fun YaazhTheme(
         colorScheme = colorScheme.copy(
             background = Color.Black,
             surface = Color.Black,
+            onBackground = Color(0xFFF5F5F7),
+            onSurface = Color(0xFFF5F5F7),
+            onSurfaceVariant = Color(0xFFD0D3DC),
             surfaceContainerLowest = Color.Black,
             surfaceContainerLow = Color(0xFF0A0A0A),
             surfaceContainer = Color(0xFF111111),
@@ -99,7 +103,10 @@ fun YaazhTheme(
         }
     }
 
-    CompositionLocalProvider(LocalAppearancePreferences provides preferences) {
+    CompositionLocalProvider(
+        LocalAppearancePreferences provides preferences,
+        LocalContentColor provides colorScheme.onBackground,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = YaazhTypography,

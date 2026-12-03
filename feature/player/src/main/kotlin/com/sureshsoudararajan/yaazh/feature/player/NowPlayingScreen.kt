@@ -197,6 +197,7 @@ fun NowPlayingRoute(
             modifier = Modifier.fillMaxSize(),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -487,6 +488,7 @@ private fun NowPlayingBody(
                     Text(
                         text = song.title,
                         style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -557,8 +559,16 @@ private fun NowPlayingBody(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(Formatters.formatDuration(displayPos), style = MaterialTheme.typography.labelMedium)
-                Text(Formatters.formatDuration(durationMs), style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = Formatters.formatDuration(displayPos),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = Formatters.formatDuration(durationMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -576,7 +586,12 @@ private fun NowPlayingBody(
                 )
             }
             IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(34.dp))
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = "Previous",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(34.dp),
+                )
             }
             FilledIconButton(
                 onClick = onTogglePlayPause,
@@ -590,7 +605,12 @@ private fun NowPlayingBody(
                 )
             }
             IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", modifier = Modifier.size(34.dp))
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "Next",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(34.dp),
+                )
             }
             IconButton(onClick = onCycleRepeat) {
                 val icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
@@ -609,16 +629,32 @@ private fun NowPlayingBody(
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 IconButton(onClick = onOpenLyrics) {
-                    Icon(Icons.Rounded.Lyrics, contentDescription = "Lyrics")
+                    Icon(
+                        imageVector = Icons.Rounded.Lyrics,
+                        contentDescription = "Lyrics",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
                 }
                 IconButton(onClick = onOpenEqualizer) {
-                    Icon(Icons.Rounded.Equalizer, contentDescription = "Equalizer")
+                    Icon(
+                        imageVector = Icons.Rounded.Equalizer,
+                        contentDescription = "Equalizer",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
                 }
                 IconButton(onClick = onOpenSleepTimer) {
-                    Icon(Icons.Rounded.Bedtime, contentDescription = "Sleep Timer")
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = "Sleep Timer",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
                 }
                 IconButton(onClick = onOpenQueue) {
-                    Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = "Queue")
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        contentDescription = "Queue",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
                 }
             }
         } else {
