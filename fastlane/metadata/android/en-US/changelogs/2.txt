@@ -1,0 +1,6 @@
+Yaazh v1.0.1:
+- Library "Lyrics available" badge & filter chip + high-contrast AMOLED Now Playing
+- Accurate listening time tracking & separate Room song_stats table (MIGRATION_2_3)
+- Main-thread hang fixes: deferred FFmpeg/AudioEffects, scoped Compose overlays, wired autoScanOnStartup, cold-start speed/pitch/skip-silence restore, and scan wipe guard
+- Crisp vector icons & density-scaled radii in RemoteViews widgets
+- Single universal debug APK alongside ABI-split & universal release APKs

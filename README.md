@@ -104,24 +104,24 @@ flowchart LR
 
 Signed multi-architecture APKs, debug APKs, R8 `mapping.txt`, and `SHA256SUMS.txt` are published automatically on [GitHub Releases](https://github.com/sureshsoudararajan/Yaazh/releases) whenever a release tag (`v*`) is pushed.
 
-### Release Asset Matrix (`v1.0.0`)
+### Release Asset Matrix (`v1.0.1`)
 
 | Asset File | Target Devices / Purpose | Variant |
 | :--- | :--- | :--- |
-| `yaazh-v1.0.0-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
-| `yaazh-v1.0.0-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
-| `yaazh-v1.0.0-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
-| `yaazh-v1.0.0-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8) |
-| `yaazh-v1.0.0-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8) |
-| `yaazh-v1.0.0-debug.apk` | Single universal debug APK containing all 4 ABIs (`StrictMode` enabled) | Debug |
-| `yaazh-v1.0.0-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
+| `yaazh-v1.0.1-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
+| `yaazh-v1.0.1-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
+| `yaazh-v1.0.1-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
+| `yaazh-v1.0.1-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8) |
+| `yaazh-v1.0.1-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8) |
+| `yaazh-v1.0.1-debug.apk` | Single universal debug APK containing all 4 ABIs (`StrictMode` enabled) | Debug |
+| `yaazh-v1.0.1-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
 | `SHA256SUMS.txt` | Sorted SHA-256 digests covering all `.apk` & `mapping.txt` files | Integrity Manifest |
 
 Verify downloaded assets before installing:
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
-adb install -r yaazh-v1.0.0-arm64-v8a.apk
+adb install -r yaazh-v1.0.1-arm64-v8a.apk
 ```
 
 ---

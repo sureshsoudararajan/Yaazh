@@ -31,7 +31,7 @@ Yaazh is an open-source, offline-first local music player. Because users open un
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.0.x` | Yes | Current release (`v1.0.0`) on `main` with active maintenance |
+| `1.0.x` | Yes | Current release (`v1.0.1`) on `main` with active maintenance |
 
 ---
 

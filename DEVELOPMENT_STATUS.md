@@ -1,4 +1,4 @@
-# Yaazh Development Status (`v1.0.0`)
+# Yaazh Development Status (`v1.0.1`)
 
 Current implementation, verification, and release readiness tracking for **Yaazh**.
 
@@ -38,7 +38,7 @@ Current implementation, verification, and release readiness tracking for **Yaazh
 
 ## Release Build Matrix (`v*` Tag)
 
-When pushing a `v*` tag (such as `v1.0.0`), [release.yml](.github/workflows/release.yml) builds and attaches all 8 release assets after `apksigner` signature verification:
+When pushing a `v*` tag (such as `v1.0.1`), [release.yml](.github/workflows/release.yml) builds and attaches all 8 release assets after `apksigner` signature verification:
 
 - **Signed Release APKs:** `yaazh-<tag>-arm64-v8a.apk`, `yaazh-<tag>-armeabi-v7a.apk`, `yaazh-<tag>-x86_64.apk`, `yaazh-<tag>-x86.apk`, `yaazh-<tag>-universal.apk`
 - **Debug APK:** `yaazh-<tag>-debug.apk` (single universal APK containing all 4 ABIs)
@@ -46,7 +46,7 @@ When pushing a `v*` tag (such as `v1.0.0`), [release.yml](.github/workflows/rele
 
 ---
 
-## Recent Post-`v1.0.0` Fixes & Enhancements
+## `v1.0.1` Fixes & Enhancements
 
 - **AMOLED Contrast & Library Lyrics Hint:** High-contrast icons/typography on AMOLED Now Playing (`4244294`) and "Lyrics available" badge + filter chip in Library (`58a82bc`).
 - **Listening Time & Widget Polish:** Accurate playback listening duration tracking (`53148cf`) and native vector icons + density-scaled corner radii in Compact & Large `RemoteViews` widgets.

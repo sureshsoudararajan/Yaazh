@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.0.1] - 2026-12-03
+
+Stability, performance, contrast, widget, and release packaging release for **Yaazh**.
+
+### Added
+- **Library Lyrics Hint & Filter:** Added a `"Lyrics available"` badge on songs with local/cached lyrics and a Library filter chip (`58a82bc`).
+- **Repository Docs & Issue Templates:** Added `.github/ISSUE_TEMPLATE/{bug_report.md,feature_request.md,config.yml}` and embedded app UI screenshots in [README.md](README.md).
+
+### Fixed
+- **AMOLED Now Playing Contrast:** Improved Now Playing icon and text contrast in AMOLED Black mode (`4244294`).
+- **Listening Time & Room `song_stats` Isolation:** Tracked actual playback listening duration in `PlaybackController` / `PlaybackHistoryDao` (`53148cf`), and moved `play_count` / `last_played_ms` into a separate `song_stats` table with `MIGRATION_2_3` so playback updates never invalidate `songs` Flows across Home, Library, Search, and Playlists.
+- **Startup, Hang & Recomposition Fixes:**
+  - Replaced full-library observation in `PlayerViewModel` (`observeSongById`) and `HomeViewModel` (`observeSongCount`).
+  - Isolated `metadataDraft` inside `MetadataEditorOverlay` so `YaazhAppShell` does not recompose every 450 ms.
+  - Offloaded `AudioEffectsController` binder calls (`EqualizerRepositoryImpl`) and initial FFmpeg `.so` loading (`PlaybackController`) off the main thread.
+  - Batched `scanLibrary` upserts (`250` items via `@Transaction applyScanBatch`), guarded non-forced empty scans against wiping `songs`, wired `autoScanOnStartup`, applied saved speed/pitch/skip-silence on lazy cold-start player creation, and propagated FFmpeg fatal read errors (`bytesRead < -1`) via `SampleStream.maybeThrowError()`.
+- **Widgets:** Rewrote Compact & Large `RemoteViews` widgets with crisp native vector icons and density-scaled corner radii (`YaazhWidgets.kt`, `YaazhWidgetTest.kt`).
+
+### Changed
+- **Privacy & About Wording:** Clarified across `AboutScreen`, `SupportDeveloperCard`, `PRIVACY.md`, Fastlane, and `README.md` that local playback and library management are 100% offline with zero ads/telemetry while `INTERNET` is used strictly for optional LRCLIB (`lrclib.net`) lyrics fetching, and updated widget references from Glance to native `RemoteViews`.
+- **Build & Release Pipeline:** Pinned `ndkVersion = "27.3.13750724"` in `core/audio/build.gradle.kts`, and updated `.github/workflows/release.yml` to build ABI-split (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) + `universal` signed release APKs alongside a single universal debug APK (`yaazh-<tag>-debug.apk`).
+
+---
+
 ## [1.0.0] - 2026-12-02
 
 Initial public open-source release of **Yaazh**, an offline-first Android music player with Material 3 UI, Media3 ExoPlayer, native LGPL-2.1 FFmpeg audio decoding, synced lyrics, DSP equalizer, and direct home-screen widgets.
