@@ -159,7 +159,7 @@ fun SupportDeveloperCard(
                 )
             }
             Text(
-                text = "Yaazh is 100% free, offline, and ad-free. You can support ongoing open-source development via GitHub Sponsors or UPI.",
+                text = "Yaazh is 100% free, offline-first for local playback, and ad-free with zero telemetry. You can support ongoing open-source development via GitHub Sponsors or UPI.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

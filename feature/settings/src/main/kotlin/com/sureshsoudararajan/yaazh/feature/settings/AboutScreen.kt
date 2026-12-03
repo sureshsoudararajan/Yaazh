@@ -176,7 +176,7 @@ fun AboutRoute(
                         Text("Yaazh Music Player", style = MaterialTheme.typography.headlineMedium)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Privacy-first, 100% offline open-source Android audio player with Media3 & FFmpeg.",
+                            text = "Privacy-first, offline-first open-source Android audio player with Media3 & FFmpeg.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -258,7 +258,7 @@ fun AboutRoute(
                             Text("Privacy Policy", style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            text = "Yaazh requests zero internet permission, contains no ads or analytics, and never uploads your local audio library or listening history.",
+                            text = "Local music playback and library management work 100% offline with zero ads, analytics, or telemetry. Yaazh never uploads your audio files or listening history; INTERNET permission is used strictly for optional LRCLIB (lrclib.net) lyrics fetching.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -269,7 +269,7 @@ fun AboutRoute(
                             Text("Changelog", style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            text = "v$versionName ($buildType): Material 3 theme engine, Media3 + LGPL FFmpeg 7.1.1 native decoding, MediaStore + SAF library scanner, synchronized LRC lyrics, ID3/FLAC tag editor, Glance widgets, and UPI sponsor support.",
+                            text = "v$versionName ($buildType): Material 3 theme engine, Media3 + LGPL FFmpeg 7.1.1 native decoding, MediaStore + SAF library scanner, synchronized LRC & LRCLIB lyrics, ID3/FLAC tag editor, native RemoteViews widgets, and UPI sponsor support.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -344,7 +344,7 @@ fun AboutRoute(
                                     "FFmpeg 7.1.1 (LGPL-2.1-or-later) — libavformat, libavcodec, libswresample, libavutil",
                                     "AndroidX Media3 ExoPlayer & MediaSession (Apache 2.0)",
                                     "Kotlin & Kotlinx Coroutines / Serialization (Apache 2.0)",
-                                    "Jetpack Compose, Material 3, Navigation & Glance (Apache 2.0)",
+                                    "Jetpack Compose, Material 3 & Navigation (Apache 2.0)",
                                     "AndroidX Room & Jetpack DataStore (Apache 2.0)",
                                     "Dagger Hilt (Apache 2.0)",
                                     "Coil Image Loading (Apache 2.0)",

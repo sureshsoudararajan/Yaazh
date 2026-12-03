@@ -15,7 +15,7 @@
 
 ---
 
-Yaazh is a 16-module Jetpack Compose music player designed for local audio libraries on Android 8.0+ (`minSdk 26`, `targetSdk 36`, `compileSdk 37.2`). All scanning, metadata indexing, audio decoding, DSP processing, lyrics parsing, and playback happen locally on-device with zero telemetry, zero ads, and optional opt-in lyrics lookup.
+Yaazh is a 16-module Jetpack Compose music player designed for local audio libraries on Android 8.0+ (`minSdk 26`, `targetSdk 36`, `compileSdk 37.2`). Local music playback and library management are 100% offline on-device with zero ads and zero telemetry, while the `INTERNET` permission is used strictly for optional LRCLIB (`lrclib.net`) lyrics fetching.
 
 ## Privacy & Permission Guarantees
 

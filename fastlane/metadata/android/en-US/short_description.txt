@@ -1,1 +1,1 @@
-Privacy-first, 100% offline Material 3 music player with FFmpeg codec support.
+Privacy-first, offline-first Material 3 music player with FFmpeg & LRC lyrics.

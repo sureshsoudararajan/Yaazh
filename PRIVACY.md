@@ -11,8 +11,8 @@ Yaazh is an open-source, offline-first local music player. Your privacy is funda
 - **No audio files, listening history, playlists, or personal identifiers** ever leave your device.
 
 ## 2. Optional Online Lyrics Lookup (`INTERNET`)
-- Your local music library and audio playback work 100% offline.
-- `android.permission.INTERNET` is used **only** for optional online lyrics retrieval from [lrclib.net](https://lrclib.net) when **Fetch Lyrics Online (LRCLIB)** is enabled in Settings or when you explicitly tap **Get Lyrics** / **Fetch Lyrics** / manual lyrics search.
+- Local music playback and library management are **100% offline** with zero ads, analytics, or telemetry.
+- `android.permission.INTERNET` is used **strictly** for optional online lyrics retrieval from LRCLIB ([lrclib.net](https://lrclib.net)) when **Fetch Lyrics Online (LRCLIB)** is enabled in Settings or when you explicitly tap **Get Lyrics** / **Fetch Lyrics** / manual lyrics search.
 - When queried (only if no embedded lyrics or local `.lrc`/`.txt` sidecar file exists), Yaazh sends only cleaned track metadata (`track_name`, optional `artist_name`/`album_name`, and track `duration`) with a descriptive open-source `User-Agent`.
 - You can disable online lyrics fetching at any time under **Settings → Lyrics & LRCLIB**.
 
