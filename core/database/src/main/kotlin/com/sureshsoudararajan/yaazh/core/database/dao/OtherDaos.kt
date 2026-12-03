@@ -94,7 +94,10 @@ interface PlaylistDao {
 @Dao
 interface PlaybackHistoryDao {
     @Insert
-    suspend fun insert(entry: PlaybackHistoryEntity)
+    suspend fun insert(entry: PlaybackHistoryEntity): Long
+
+    @Query("UPDATE playback_history SET duration_listened_ms = duration_listened_ms + :deltaMs WHERE id = :historyId")
+    suspend fun addListeningTime(historyId: Long, deltaMs: Long)
 
     @Query("SELECT COUNT(*) FROM playback_history")
     fun observeTotalPlays(): Flow<Int>

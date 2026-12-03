@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -59,6 +61,9 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val _scanProgress = MutableStateFlow(ScanProgress())
+    private val historyMutex = Mutex()
+    private var lastHistorySongId: Long = 0L
+    private var lastHistoryRowId: Long = 0L
 
     init {
         playbackController.setPlaybackCallbacks(
@@ -70,6 +75,11 @@ class LibraryRepositoryImpl @Inject constructor(
             onPositionSave = { songId, posMs ->
                 if (songId > 0L) {
                     scope.launch { preferencesDataSource.saveLastPlaybackPosition(songId, posMs) }
+                }
+            },
+            onListeningTime = { songId, deltaMs ->
+                if (songId > 0L && deltaMs > 0L) {
+                    scope.launch { addListeningTime(songId, deltaMs) }
                 }
             },
         )
@@ -314,13 +324,36 @@ class LibraryRepositoryImpl @Inject constructor(
     override suspend fun recordPlayback(songId: Long, listenedMs: Long) = withContext(dispatchers.io) {
         val now = System.currentTimeMillis()
         songDao.incrementPlayCount(songId, now)
-        playbackHistoryDao.insert(
-            PlaybackHistoryEntity(
-                songId = songId,
-                playedAtMs = now,
-                durationListenedMs = listenedMs.coerceAtLeast(0L),
-            ),
-        )
+        historyMutex.withLock {
+            val rowId = playbackHistoryDao.insert(
+                PlaybackHistoryEntity(
+                    songId = songId,
+                    playedAtMs = now,
+                    durationListenedMs = listenedMs.coerceAtLeast(0L),
+                ),
+            )
+            lastHistorySongId = songId
+            lastHistoryRowId = rowId
+        }
+    }
+
+    override suspend fun addListeningTime(songId: Long, deltaMs: Long) = withContext(dispatchers.io) {
+        if (songId <= 0L || deltaMs <= 0L) return@withContext
+        historyMutex.withLock {
+            if (lastHistoryRowId > 0L && lastHistorySongId == songId) {
+                playbackHistoryDao.addListeningTime(lastHistoryRowId, deltaMs)
+            } else {
+                val rowId = playbackHistoryDao.insert(
+                    PlaybackHistoryEntity(
+                        songId = songId,
+                        playedAtMs = System.currentTimeMillis(),
+                        durationListenedMs = deltaMs,
+                    ),
+                )
+                lastHistorySongId = songId
+                lastHistoryRowId = rowId
+            }
+        }
     }
 
     override suspend fun renameSongFile(songId: Long, newFileName: String): AppResult<Song> =

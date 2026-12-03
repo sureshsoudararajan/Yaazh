@@ -67,6 +67,7 @@ interface LibraryRepository {
     suspend fun setFavorite(songIds: List<Long>, favorite: Boolean)
     suspend fun setRating(songId: Long, rating: Int)
     suspend fun recordPlayback(songId: Long, listenedMs: Long)
+    suspend fun addListeningTime(songId: Long, deltaMs: Long)
     suspend fun renameSongFile(songId: Long, newFileName: String): AppResult<Song>
     suspend fun deleteSongs(songIds: List<Long>): DeleteSongsResult
     suspend fun confirmSongsDeleted(songIds: List<Long>): Int

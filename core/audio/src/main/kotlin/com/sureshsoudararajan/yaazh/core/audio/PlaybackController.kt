@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -79,13 +80,18 @@ class PlaybackController @Inject constructor(
 
     private var onPlaybackRecorded: ((Song, Long) -> Unit)? = null
     private var onPositionSaved: ((Long, Long) -> Unit)? = null
+    private var onListeningTimeAdded: ((Long, Long) -> Unit)? = null
+    private var listeningStartElapsedMs: Long = 0L
+    private var activeListeningSongId: Long = 0L
 
     fun setPlaybackCallbacks(
         onRecorded: (Song, Long) -> Unit,
         onPositionSave: (Long, Long) -> Unit,
+        onListeningTime: ((Long, Long) -> Unit)? = null,
     ) {
         onPlaybackRecorded = onRecorded
         onPositionSaved = onPositionSave
+        onListeningTimeAdded = onListeningTime
     }
 
     @Synchronized
@@ -454,6 +460,7 @@ class PlaybackController @Inject constructor(
     }
 
     fun release() {
+        flushListeningTime(stillPlaying = false)
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
         fadeJob?.cancel()
@@ -462,6 +469,25 @@ class PlaybackController @Inject constructor(
         player?.removeListener(playerListener)
         player?.release()
         player = null
+    }
+
+    private fun flushListeningTime(stillPlaying: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val start = listeningStartElapsedMs
+        val songId = activeListeningSongId
+        if (start > 0L && songId > 0L) {
+            val delta = (now - start).coerceIn(0L, 3_600_000L)
+            if (delta > 0L) {
+                onListeningTimeAdded?.invoke(songId, delta)
+            }
+        }
+        if (stillPlaying) {
+            val currentId = queueSongs.getOrNull(player?.currentMediaItemIndex ?: -1)?.id ?: 0L
+            activeListeningSongId = currentId
+            listeningStartElapsedMs = if (currentId > 0L) now else 0L
+        } else {
+            listeningStartElapsedMs = 0L
+        }
     }
 
     private fun fadeInAndPlay(p: ExoPlayer) {
@@ -506,6 +532,7 @@ class PlaybackController @Inject constructor(
         positionTickerJob = scope.launch {
             var crossfadeTriggeredForIndex = -1
             var lastPositionSavedAtMs = 0L
+            var lastListeningFlushAtMs = SystemClock.elapsedRealtime()
             while (isActive) {
                 val p = player ?: break
                 if (!p.isPlaying) break
@@ -534,6 +561,11 @@ class PlaybackController @Inject constructor(
                     queueSongs.getOrNull(idx)?.let { current ->
                         onPositionSaved?.invoke(current.id, pos)
                     }
+                }
+                val elapsedNow = SystemClock.elapsedRealtime()
+                if (elapsedNow - lastListeningFlushAtMs >= 10_000L) {
+                    lastListeningFlushAtMs = elapsedNow
+                    flushListeningTime(stillPlaying = true)
                 }
                 delay(450L)
             }
@@ -574,6 +606,7 @@ class PlaybackController @Inject constructor(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            flushListeningTime(stillPlaying = isPlaying)
             player?.let { syncStateFromPlayer(it) }
             if (isPlaying) {
                 startPositionTicker()
@@ -583,6 +616,8 @@ class PlaybackController @Inject constructor(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val isCurrentlyPlaying = player?.isPlaying == true
+            flushListeningTime(stillPlaying = isCurrentlyPlaying)
             yaazhAudioProcessor.fadeMultiplier = 1f
             applyReplayGainForCurrentSong()
             player?.let { p ->

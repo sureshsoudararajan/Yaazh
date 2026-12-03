@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sureshsoudararajan.yaazh.core.database.entity.LyricsCacheEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import kotlinx.coroutines.flow.first
@@ -119,5 +120,27 @@ class YaazhDatabaseTest {
         assertEquals(listOf(42L), dao.observeSongIdsWithLyrics().first())
         assertEquals(1, dao.clearAll())
         assertTrue(dao.observeSongIdsWithLyrics().first().isEmpty())
+    }
+
+    @Test
+    fun `playback history accumulates listening duration without inflating play count`() = runBlocking {
+        val songDao = db.songDao()
+        val historyDao = db.playbackHistoryDao()
+        val songId = songDao.upsert(
+            SongEntity(
+                title = "Time Track",
+                artist = "Artist",
+                album = "Album",
+                contentUri = "content://media/time/1",
+            ),
+        )
+        val rowId = historyDao.insert(
+            PlaybackHistoryEntity(songId = songId, playedAtMs = 1000L, durationListenedMs = 0L),
+        )
+        historyDao.addListeningTime(rowId, 15_000L)
+        historyDao.addListeningTime(rowId, 25_000L)
+
+        assertEquals(1, historyDao.observeTotalPlays().first())
+        assertEquals(40_000L, historyDao.observeTotalListeningTimeMs().first())
     }
 }
