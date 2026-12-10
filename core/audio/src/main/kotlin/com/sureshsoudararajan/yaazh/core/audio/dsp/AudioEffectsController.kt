@@ -1,5 +1,6 @@
 package com.sureshsoudararajan.yaazh.core.audio.dsp
 
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,61 +41,17 @@ class AudioEffectsController @Inject constructor() {
         releaseEffects()
         currentSessionId = sessionId
 
-        var eqSupported = false
-        var bands = emptyList<EqualizerBandInfo>()
-        runCatching {
-            val eq = Equalizer(0, sessionId)
-            val count = eq.numberOfBands.toInt().coerceAtLeast(0)
-            val range = eq.bandLevelRange
-            val minMb = range[0].toInt()
-            val maxMb = range[1].toInt()
-            bands = (0 until count).map { idx ->
-                val centerHz = (eq.getCenterFreq(idx.toShort()) / 1000).coerceAtLeast(20)
-                EqualizerBandInfo(
-                    index = idx,
-                    centerFreqHz = centerHz,
-                    levelMb = eq.getBandLevel(idx.toShort()).toInt(),
-                    minLevelMb = minMb,
-                    maxLevelMb = maxMb,
-                )
-            }
-            equalizer = eq
-            eqSupported = count > 0
-        }
-
-        var bassSupported = false
-        runCatching {
-            val bb = BassBoost(0, sessionId)
-            if (bb.strengthSupported) {
-                bassBoost = bb
-                bassSupported = true
-            } else {
-                bb.release()
-            }
-        }
-
-        var virtSupported = false
-        runCatching {
-            val virt = Virtualizer(0, sessionId)
-            if (virt.strengthSupported) {
-                virtualizer = virt
-                virtSupported = true
-            } else {
-                virt.release()
-            }
-        }
-
-        var loudSupported = false
-        runCatching {
-            val le = LoudnessEnhancer(sessionId)
-            loudnessEnhancer = le
-            loudSupported = true
-        }
+        val descriptors = runCatching { AudioEffect.queryEffects()?.toList().orEmpty() }.getOrDefault(emptyList())
+        val eqSupported = descriptors.any { it.type == AudioEffect.EFFECT_TYPE_EQUALIZER }
+        val bassSupported = descriptors.any { it.type == AudioEffect.EFFECT_TYPE_BASS_BOOST }
+        val virtSupported = descriptors.any { it.type == AudioEffect.EFFECT_TYPE_VIRTUALIZER }
+        val loudSupported = descriptors.any { it.type == LOUDNESS_ENHANCER_TYPE_UUID }
 
         _state.update { prev ->
+            val initialBands = if (prev.bands.isNotEmpty()) prev.bands else defaultEqualizerBands()
             prev.copy(
-                bandCount = bands.size.coerceAtLeast(5),
-                bands = if (bands.isNotEmpty()) bands else prev.bands,
+                bandCount = initialBands.size.coerceAtLeast(5),
+                bands = initialBands,
                 equalizerSupported = eqSupported,
                 bassBoostSupported = bassSupported,
                 virtualizerSupported = virtSupported,
@@ -105,8 +63,12 @@ class AudioEffectsController @Inject constructor() {
 
     @Synchronized
     fun setEqualizerEnabled(enabled: Boolean) {
-        runCatching { equalizer?.enabled = enabled }
         _state.update { it.copy(equalizerEnabled = enabled) }
+        if (enabled) {
+            ensureEqualizerAttached()
+        } else {
+            releaseEqualizer()
+        }
     }
 
     @Synchronized
@@ -115,7 +77,9 @@ class AudioEffectsController @Inject constructor() {
         if (bandIndex in currentBands.indices) {
             val band = currentBands[bandIndex]
             val clamped = levelMb.coerceIn(band.minLevelMb, band.maxLevelMb)
-            runCatching { equalizer?.setBandLevel(bandIndex.toShort(), clamped.toShort()) }
+            if (_state.value.equalizerEnabled) {
+                runCatching { equalizer?.setBandLevel(bandIndex.toShort(), clamped.toShort()) }
+            }
             currentBands[bandIndex] = band.copy(levelMb = clamped)
             _state.update { it.copy(bands = currentBands, activePresetName = "Custom") }
         }
@@ -128,7 +92,9 @@ class AudioEffectsController @Inject constructor() {
             val resampled = DefaultEqualizerPresets.resampleBands(preset.bandLevelsMb, currentBands.size)
             val updated = currentBands.mapIndexed { idx, band ->
                 val target = (resampled.getOrNull(idx) ?: 0).coerceIn(band.minLevelMb, band.maxLevelMb)
-                runCatching { equalizer?.setBandLevel(idx.toShort(), target.toShort()) }
+                if (_state.value.equalizerEnabled) {
+                    runCatching { equalizer?.setBandLevel(idx.toShort(), target.toShort()) }
+                }
                 band.copy(levelMb = target)
             }
             _state.update { it.copy(bands = updated, activePresetName = preset.name) }
@@ -140,31 +106,34 @@ class AudioEffectsController @Inject constructor() {
     @Synchronized
     fun setBassBoost(enabled: Boolean, strength: Int) {
         val clamped = strength.coerceIn(0, 1000)
-        runCatching {
-            bassBoost?.enabled = enabled
-            bassBoost?.setStrength(clamped.toShort())
-        }
         _state.update { it.copy(bassBoostEnabled = enabled, bassBoostStrength = clamped) }
+        if (enabled) {
+            ensureBassBoostAttached(clamped)
+        } else {
+            releaseBassBoost()
+        }
     }
 
     @Synchronized
     fun setVirtualizer(enabled: Boolean, strength: Int) {
         val clamped = strength.coerceIn(0, 1000)
-        runCatching {
-            virtualizer?.enabled = enabled
-            virtualizer?.setStrength(clamped.toShort())
-        }
         _state.update { it.copy(virtualizerEnabled = enabled, virtualizerStrength = clamped) }
+        if (enabled) {
+            ensureVirtualizerAttached(clamped)
+        } else {
+            releaseVirtualizer()
+        }
     }
 
     @Synchronized
     fun setLoudnessEnhancer(enabled: Boolean, gainMb: Int) {
         val clamped = gainMb.coerceIn(0, 1500)
-        runCatching {
-            loudnessEnhancer?.enabled = enabled
-            loudnessEnhancer?.setTargetGain(clamped)
-        }
         _state.update { it.copy(loudnessEnabled = enabled, loudnessGainMb = clamped) }
+        if (enabled) {
+            ensureLoudnessAttached(clamped)
+        } else {
+            releaseLoudness()
+        }
     }
 
     fun updateDspState(
@@ -185,36 +154,150 @@ class AudioEffectsController @Inject constructor() {
 
     private fun reapplyAllEffects() {
         val s = _state.value
+        if (s.equalizerEnabled) ensureEqualizerAttached()
+        if (s.bassBoostEnabled) ensureBassBoostAttached(s.bassBoostStrength)
+        if (s.virtualizerEnabled) ensureVirtualizerAttached(s.virtualizerStrength)
+        if (s.loudnessEnabled) ensureLoudnessAttached(s.loudnessGainMb)
+    }
+
+    private fun ensureEqualizerAttached() {
+        val sessionId = currentSessionId
+        if (sessionId <= 0) return
+        val existing = equalizer ?: runCatching {
+            Equalizer(0, sessionId).also { equalizer = it }
+        }.getOrNull() ?: return
+
         runCatching {
-            equalizer?.enabled = s.equalizerEnabled
-            s.bands.forEachIndexed { idx, band ->
-                equalizer?.setBandLevel(idx.toShort(), band.levelMb.toShort())
+            val count = existing.numberOfBands.toInt().coerceAtLeast(0)
+            val range = existing.bandLevelRange
+            val minMb = if (range.size >= 2) range[0].toInt() else -1500
+            val maxMb = if (range.size >= 2) range[1].toInt() else 1500
+            val prevBands = _state.value.bands
+            val desiredLevels = if (prevBands.isNotEmpty()) {
+                DefaultEqualizerPresets.resampleBands(prevBands.map { it.levelMb }, count)
+            } else {
+                List(count) { 0 }
+            }
+            val syncedBands = (0 until count).map { idx ->
+                val centerHz = (existing.getCenterFreq(idx.toShort()) / 1000).coerceAtLeast(20)
+                val target = (desiredLevels.getOrNull(idx) ?: 0).coerceIn(minMb, maxMb)
+                existing.setBandLevel(idx.toShort(), target.toShort())
+                EqualizerBandInfo(
+                    index = idx,
+                    centerFreqHz = centerHz,
+                    levelMb = target,
+                    minLevelMb = minMb,
+                    maxLevelMb = maxMb,
+                )
+            }
+            existing.enabled = true
+            _state.update {
+                it.copy(
+                    bandCount = syncedBands.size.coerceAtLeast(5),
+                    bands = if (syncedBands.isNotEmpty()) syncedBands else it.bands,
+                    equalizerSupported = count > 0,
+                )
             }
         }
+    }
+
+    private fun ensureBassBoostAttached(strength: Int) {
+        val sessionId = currentSessionId
+        if (sessionId <= 0) return
+        val bb = bassBoost ?: runCatching {
+            BassBoost(0, sessionId).also { created ->
+                if (created.strengthSupported) {
+                    bassBoost = created
+                } else {
+                    created.release()
+                    _state.update { it.copy(bassBoostSupported = false, bassBoostEnabled = false) }
+                    return
+                }
+            }
+        }.getOrNull() ?: return
         runCatching {
-            bassBoost?.enabled = s.bassBoostEnabled
-            bassBoost?.setStrength(s.bassBoostStrength.toShort())
+            bb.setStrength(strength.toShort())
+            bb.enabled = true
         }
+    }
+
+    private fun ensureVirtualizerAttached(strength: Int) {
+        val sessionId = currentSessionId
+        if (sessionId <= 0) return
+        val virt = virtualizer ?: runCatching {
+            Virtualizer(0, sessionId).also { created ->
+                if (created.strengthSupported) {
+                    virtualizer = created
+                } else {
+                    created.release()
+                    _state.update { it.copy(virtualizerSupported = false, virtualizerEnabled = false) }
+                    return
+                }
+            }
+        }.getOrNull() ?: return
         runCatching {
-            virtualizer?.enabled = s.virtualizerEnabled
-            virtualizer?.setStrength(s.virtualizerStrength.toShort())
+            virt.setStrength(strength.toShort())
+            virt.enabled = true
         }
+    }
+
+    private fun ensureLoudnessAttached(gainMb: Int) {
+        val sessionId = currentSessionId
+        if (sessionId <= 0) return
+        val le = loudnessEnhancer ?: runCatching {
+            LoudnessEnhancer(sessionId).also { loudnessEnhancer = it }
+        }.getOrNull() ?: return
         runCatching {
-            loudnessEnhancer?.enabled = s.loudnessEnabled
-            loudnessEnhancer?.setTargetGain(s.loudnessGainMb)
+            le.setTargetGain(gainMb)
+            le.enabled = true
         }
+    }
+
+    private fun releaseEqualizer() {
+        runCatching { equalizer?.enabled = false }
+        runCatching { equalizer?.release() }
+        equalizer = null
+    }
+
+    private fun releaseBassBoost() {
+        runCatching { bassBoost?.enabled = false }
+        runCatching { bassBoost?.release() }
+        bassBoost = null
+    }
+
+    private fun releaseVirtualizer() {
+        runCatching { virtualizer?.enabled = false }
+        runCatching { virtualizer?.release() }
+        virtualizer = null
+    }
+
+    private fun releaseLoudness() {
+        runCatching { loudnessEnhancer?.enabled = false }
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
     }
 
     @Synchronized
     fun releaseEffects() {
-        runCatching { equalizer?.release() }
-        runCatching { bassBoost?.release() }
-        runCatching { virtualizer?.release() }
-        runCatching { loudnessEnhancer?.release() }
-        equalizer = null
-        bassBoost = null
-        virtualizer = null
-        loudnessEnhancer = null
+        releaseEqualizer()
+        releaseBassBoost()
+        releaseVirtualizer()
+        releaseLoudness()
         currentSessionId = 0
+    }
+
+    private companion object {
+        val LOUDNESS_ENHANCER_TYPE_UUID: UUID = UUID.fromString("fe3199be-aed0-413f-87bb-11260eb63cf1")
+
+        fun defaultEqualizerBands(): List<EqualizerBandInfo> = listOf(60, 230, 910, 3600, 14000)
+            .mapIndexed { idx, freq ->
+                EqualizerBandInfo(
+                    index = idx,
+                    centerFreqHz = freq,
+                    levelMb = 0,
+                    minLevelMb = -1500,
+                    maxLevelMb = 1500,
+                )
+            }
     }
 }

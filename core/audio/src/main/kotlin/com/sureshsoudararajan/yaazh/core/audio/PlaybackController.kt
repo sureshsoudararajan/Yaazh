@@ -482,7 +482,7 @@ class PlaybackController @Inject constructor(
         sleepTimerJob?.cancel()
         fadeJob?.cancel()
         serviceStarted = false
-        backgroundScope.launch { audioEffectsController.releaseEffects() }
+        audioEffectsController.releaseEffects()
         player?.removeListener(playerListener)
         player?.release()
         player = null
