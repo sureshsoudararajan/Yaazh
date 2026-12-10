@@ -1,11 +1,6 @@
 package com.sureshsoudararajan.yaazh.feature.player
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -65,11 +60,15 @@ import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
 import com.sureshsoudararajan.yaazh.core.model.ProgressBarStyle
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhArtwork
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private const val ANIMATION_FRAME_STEP_MS = 33L
 
 private val HexagonShape = GenericShape { size, _ ->
     val cx = size.width / 2f
@@ -94,10 +93,20 @@ fun PlayerArtworkStage(
 ) {
     val shouldAnimate = isPlaying && animationsEnabled
     val rotationAngle = remember(song.id, style) { mutableFloatStateOf(0f) }
+    val needsPulse = shouldAnimate && (
+        style == ArtworkPlayerStyle.CIRCLE_PULSE ||
+            style == ArtworkPlayerStyle.AURORA_GLOW ||
+            style == ArtworkPlayerStyle.BREATHING_SQUARE
+        )
+    val pulseFactorState = remember { mutableFloatStateOf(1f) }
+    val glowAlphaState = remember { mutableFloatStateOf(0.18f) }
 
-    LaunchedEffect(shouldAnimate, style) {
+    LaunchedEffect(shouldAnimate, needsPulse, style) {
+        if (!needsPulse) {
+            pulseFactorState.floatValue = 1f
+            glowAlphaState.floatValue = 0.18f
+        }
         if (!shouldAnimate) return@LaunchedEffect
-        var lastNanos = 0L
         val degreesPerSecond = when (style) {
             ArtworkPlayerStyle.VINYL_ROTATING, ArtworkPlayerStyle.VINYL_SLEEVE -> 42f
             ArtworkPlayerStyle.CD_DISC -> 65f
@@ -106,42 +115,30 @@ fun PlayerArtworkStage(
             ArtworkPlayerStyle.ROTATING_SQUARE -> 20f
             else -> 0f
         }
-        if (degreesPerSecond <= 0f) return@LaunchedEffect
-        while (true) {
+        if (degreesPerSecond <= 0f && !needsPulse) return@LaunchedEffect
+        var lastNanos = 0L
+        var pulseElapsedSec = 0f
+        while (isActive) {
+            delay(ANIMATION_FRAME_STEP_MS)
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
-                    val dt = (now - lastNanos) / 1_000_000_000f
-                    rotationAngle.floatValue = (rotationAngle.floatValue + degreesPerSecond * dt) % 360f
+                    val dt = ((now - lastNanos).coerceAtMost(250_000_000L)) / 1_000_000_000f
+                    if (degreesPerSecond > 0f) {
+                        rotationAngle.floatValue = (rotationAngle.floatValue + degreesPerSecond * dt) % 360f
+                    }
+                    if (needsPulse) {
+                        pulseElapsedSec += dt
+                        val pulseFrac = 0.5f - 0.5f * cos((pulseElapsedSec * PI / 1.2).toFloat())
+                        val glowFrac = 0.5f - 0.5f * cos((pulseElapsedSec * PI / 1.4).toFloat())
+                        pulseFactorState.floatValue = 0.96f + 0.085f * pulseFrac
+                        glowAlphaState.floatValue = 0.25f + 0.40f * glowFrac
+                    }
                 }
                 lastNanos = now
             }
         }
     }
 
-    val needsPulse = shouldAnimate && (
-        style == ArtworkPlayerStyle.CIRCLE_PULSE ||
-            style == ArtworkPlayerStyle.AURORA_GLOW ||
-            style == ArtworkPlayerStyle.BREATHING_SQUARE
-        )
-    val pulseTransition = if (needsPulse) rememberInfiniteTransition(label = "artworkPulse") else null
-    val pulseFactorState = pulseTransition?.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.045f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseFactor",
-    )
-    val glowAlphaState = pulseTransition?.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "glowAlpha",
-    )
     val tonearmAngleState = animateFloatAsState(
         targetValue = if (shouldAnimate) 22f else 4f,
         animationSpec = tween(durationMillis = 320),
@@ -334,8 +331,8 @@ fun PlayerArtworkStage(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val base = size.minDimension / 2f
-                        val pf = pulseFactorState?.value ?: 1f
-                        val ga = glowAlphaState?.value ?: 0.18f
+                        val pf = pulseFactorState.value
+                        val ga = glowAlphaState.value
                         drawCircle(color = primary.copy(alpha = ga * 0.35f), radius = base * 0.96f * pf)
                         drawCircle(color = primary.copy(alpha = ga * 0.55f), radius = base * 0.85f * pf, style = Stroke(2.dp.toPx()))
                     }
@@ -347,7 +344,7 @@ fun PlayerArtworkStage(
                         modifier = Modifier
                             .fillMaxSize(0.78f)
                             .graphicsLayer {
-                                val pf = pulseFactorState?.value ?: 1f
+                                val pf = pulseFactorState.value
                                 val s = if (shouldAnimate) 1f + (pf - 1f) * 0.5f else 1f
                                 scaleX = s
                                 scaleY = s
@@ -482,7 +479,7 @@ fun PlayerArtworkStage(
             ArtworkPlayerStyle.AURORA_GLOW -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val ga = glowAlphaState?.value ?: 0.18f
+                        val ga = glowAlphaState.value
                         drawCircle(
                             brush = Brush.radialGradient(
                                 listOf(
@@ -502,7 +499,7 @@ fun PlayerArtworkStage(
                         modifier = Modifier
                             .fillMaxSize(0.78f)
                             .graphicsLayer {
-                                val pf = pulseFactorState?.value ?: 1f
+                                val pf = pulseFactorState.value
                                 val s = if (shouldAnimate) 1f + (pf - 1f) * 0.35f else 1f
                                 scaleX = s
                                 scaleY = s
@@ -520,7 +517,7 @@ fun PlayerArtworkStage(
                     modifier = Modifier
                         .fillMaxSize(0.82f)
                         .graphicsLayer {
-                            val s = pulseFactorState?.value ?: 1f
+                            val s = pulseFactorState.value
                             scaleX = s
                             scaleY = s
                         }
@@ -574,16 +571,23 @@ fun PlayerProgressBar(
 
     val animateWave = isPlaying && animationsEnabled &&
         (style == ProgressBarStyle.WAVY_SQUIGGLE || style == ProgressBarStyle.EQUALIZER_BARS)
-    val waveTransition = if (animateWave) rememberInfiniteTransition(label = "wavePhase") else null
-    val wavePhaseState = waveTransition?.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "wavePhaseVal",
-    )
+    val wavePhaseState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animateWave) {
+        if (!animateWave) return@LaunchedEffect
+        var lastNanos = 0L
+        val radPerSec = (2.0 * PI / 1.5).toFloat()
+        val twoPi = (2.0 * PI).toFloat()
+        while (isActive) {
+            delay(ANIMATION_FRAME_STEP_MS)
+            withFrameNanos { now ->
+                if (lastNanos != 0L) {
+                    val dt = ((now - lastNanos).coerceAtMost(250_000_000L)) / 1_000_000_000f
+                    wavePhaseState.floatValue = (wavePhaseState.floatValue + radPerSec * dt) % twoPi
+                }
+                lastNanos = now
+            }
+        }
+    }
     val wavePath = remember { Path() }
 
     val primary = MaterialTheme.colorScheme.primary
@@ -626,7 +630,7 @@ fun PlayerProgressBar(
 
         when (style) {
             ProgressBarStyle.WAVY_SQUIGGLE -> {
-                val effectivePhase = if (animateWave) (wavePhaseState?.value ?: 0f) else 0f
+                val effectivePhase = if (animateWave) wavePhaseState.value else 0f
                 // Remaining flat track
                 drawLine(
                     color = inactive,
@@ -654,7 +658,7 @@ fun PlayerProgressBar(
             }
 
             ProgressBarStyle.EQUALIZER_BARS -> {
-                val effectivePhase = if (animateWave) (wavePhaseState?.value ?: 0f) else 0f
+                val effectivePhase = if (animateWave) wavePhaseState.value else 0f
                 val barCount = 36
                 val slotW = w / barCount
                 val barW = slotW * 0.56f
