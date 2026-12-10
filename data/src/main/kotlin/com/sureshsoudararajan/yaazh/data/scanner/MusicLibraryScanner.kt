@@ -2,6 +2,7 @@ package com.sureshsoudararajan.yaazh.data.scanner
 
 import android.content.ContentUris
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -56,6 +57,7 @@ class MusicLibraryScanner @Inject constructor(
 
     fun queryMediaStoreCandidates(excludedFolders: Set<String>): List<ScannedMediaCandidate> {
         val candidates = mutableListOf<ScannedMediaCandidate>()
+        val albumArtCache = HashMap<Long, String?>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -137,10 +139,7 @@ class MusicLibraryScanner @Inject constructor(
                     val contentUri = ContentUris.withAppendedId(collection, id).toString()
                     val albumId = cursor.getLong(albumIdCol)
                     val artUri = if (albumId > 0L) {
-                        ContentUris.withAppendedId(
-                            "content://media/external/audio/albumart".toUri(),
-                            albumId,
-                        ).toString()
+                        albumArtCache.getOrPut(albumId) { resolveValidAlbumArtUri(albumId) }
                     } else {
                         null
                     }
@@ -328,6 +327,21 @@ class MusicLibraryScanner @Inject constructor(
             rating = existing?.rating ?: 0,
             fileHash = computeQuickHash(candidate.fileSizeBytes, durationMs, title, artist),
         )
+    }
+
+    private fun resolveValidAlbumArtUri(albumId: Long): String? {
+        if (albumId <= 0L) return null
+        val uri = ContentUris.withAppendedId(
+            "content://media/external/audio/albumart".toUri(),
+            albumId,
+        )
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeStream(stream, null, opts)
+                if (opts.outWidth > 0 && opts.outHeight > 0) uri.toString() else null
+            }
+        }.getOrNull()
     }
 
     private fun readHeaderBytes(uri: Uri): ByteArray? = runCatching {

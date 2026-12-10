@@ -269,6 +269,17 @@ class LibraryRepositoryImpl @Inject constructor(
                         pendingInserts.clear()
                         pendingUpdates.clear()
                     }
+                } else if (existing != null &&
+                    existing.artworkUri?.startsWith("content://media/external/audio/albumart/") == true &&
+                    existing.artworkUri != candidate.artworkUri
+                ) {
+                    // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
+                    pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
+                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
+                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                        pendingInserts.clear()
+                        pendingUpdates.clear()
+                    }
                 }
 
                 if (idx % 10 == 0 || idx == total - 1) {
