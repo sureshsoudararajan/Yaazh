@@ -127,6 +127,7 @@ private class FfmpegMediaPeriod(
     private var prepareError: IOException? = null
     private var prepared = false
     private var bridge: FfmpegStreamBridge? = null
+    @Volatile
     private var sessionHandle: Long = 0L
     private var trackFormat: Format? = null
     private var trackGroupArray: TrackGroupArray = TrackGroupArray.EMPTY
@@ -135,6 +136,7 @@ private class FfmpegMediaPeriod(
     private var bytesPerSecond: Long = 0L
 
     private val queueLock = Any()
+    private val nativeSessionLock = Any()
     private val chunkQueue = ArrayDeque<PcmChunk>()
     private val wakeProducer = Channel<Unit>(Channel.CONFLATED)
     private var requestedGeneration: Long = 0L
@@ -142,6 +144,8 @@ private class FfmpegMediaPeriod(
     private var bufferedUpToUs: Long = 0L
     @Volatile
     private var producerEofOrError: Boolean = false
+    @Volatile
+    private var released: Boolean = false
     private var producerJob: Job? = null
 
     override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
@@ -155,18 +159,35 @@ private class FfmpegMediaPeriod(
             return
         }
         scope.launch {
+            if (released) return@launch
             val streamBridge = FfmpegStreamBridge(dataSource, uri)
             val result = FfmpegNativeBridge.openSession(streamBridge, preferFloatPcm)
+            if (released) {
+                if (result.handle != 0L) {
+                    FfmpegNativeBridge.closeSession(result.handle)
+                }
+                streamBridge.close()
+                return@launch
+            }
             if (result.handle == 0L) {
                 streamBridge.close()
                 prepareError = IOException(result.errorMessage.ifBlank { "Unsupported audio codec or corrupted file" })
                 prepared = true
-                handler.post { callback.onPrepared(this@FfmpegMediaPeriod) }
+                handler.post {
+                    if (!released) callback.onPrepared(this@FfmpegMediaPeriod)
+                }
                 return@launch
             }
 
-            bridge = streamBridge
-            sessionHandle = result.handle
+            synchronized(nativeSessionLock) {
+                if (released) {
+                    FfmpegNativeBridge.closeSession(result.handle)
+                    streamBridge.close()
+                    return@launch
+                }
+                bridge = streamBridge
+                sessionHandle = result.handle
+            }
             durationUs = if (result.durationMs > 0L) result.durationMs * 1000L else C.TIME_UNSET
             val encoding = if (result.isFloatPcm) C.ENCODING_PCM_FLOAT else C.ENCODING_PCM_16BIT
             bytesPerSecond = result.sampleRateHz.toLong() *
@@ -185,15 +206,20 @@ private class FfmpegMediaPeriod(
             trackGroupArray = TrackGroupArray(androidx.media3.common.TrackGroup(fmt))
             val initialUs = positionUs.coerceAtLeast(0L)
             if (initialUs > 0L) {
-                FfmpegNativeBridge.seek(result.handle, initialUs / 1000L)
+                synchronized(nativeSessionLock) {
+                    if (!released && sessionHandle != 0L) {
+                        FfmpegNativeBridge.seek(sessionHandle, initialUs / 1000L)
+                    }
+                }
             }
             synchronized(queueLock) {
                 requestedSeekUs = initialUs
                 bufferedUpToUs = initialUs
             }
             prepared = true
-            startProducerLoop(result.handle, initialUs)
+            startProducerLoop(initialUs)
             handler.post {
+                if (released) return@post
                 if (durationUs != C.TIME_UNSET) {
                     onTimelineDurationKnown(durationUs)
                 }
@@ -202,7 +228,7 @@ private class FfmpegMediaPeriod(
         }
     }
 
-    private fun startProducerLoop(handle: Long, startPositionUs: Long) {
+    private fun startProducerLoop(startPositionUs: Long) {
         producerJob?.cancel()
         producerJob = scope.launch {
             val directBuffer = ByteBuffer.allocateDirect(CHUNK_SIZE).order(ByteOrder.nativeOrder())
@@ -211,7 +237,7 @@ private class FfmpegMediaPeriod(
             var localEof = false
             var localHasError = false
 
-            while (isActive) {
+            while (isActive && !released) {
                 var pendingSeekTargetUs: Long? = null
                 var shouldWait = false
                 synchronized(queueLock) {
@@ -229,7 +255,11 @@ private class FfmpegMediaPeriod(
                 }
 
                 if (pendingSeekTargetUs != null) {
-                    FfmpegNativeBridge.seek(handle, pendingSeekTargetUs!! / 1000L)
+                    synchronized(nativeSessionLock) {
+                        if (!released && sessionHandle != 0L) {
+                            FfmpegNativeBridge.seek(sessionHandle, pendingSeekTargetUs!! / 1000L)
+                        }
+                    }
                     continue
                 }
                 if (shouldWait) {
@@ -238,8 +268,11 @@ private class FfmpegMediaPeriod(
                 }
 
                 directBuffer.clear()
-                val bytesRead = FfmpegNativeBridge.readPcm(handle, directBuffer, CHUNK_SIZE)
-                if (!isActive) break
+                val bytesRead = synchronized(nativeSessionLock) {
+                    if (released || sessionHandle == 0L) -1
+                    else FfmpegNativeBridge.readPcm(sessionHandle, directBuffer, CHUNK_SIZE)
+                }
+                if (!isActive || released) break
 
                 val shouldNotifyContinue: Boolean
                 synchronized(queueLock) {
@@ -302,7 +335,9 @@ private class FfmpegMediaPeriod(
                 }
                 if (shouldNotifyContinue) {
                     callerHandler?.post {
-                        periodCallback?.onContinueLoadingRequested(this@FfmpegMediaPeriod)
+                        if (!released) {
+                            periodCallback?.onContinueLoadingRequested(this@FfmpegMediaPeriod)
+                        }
                     }
                 }
             }
@@ -364,7 +399,7 @@ private class FfmpegMediaPeriod(
 
     override fun seekToUs(positionUs: Long): Long {
         val clampedUs = positionUs.coerceAtLeast(0L)
-        if (sessionHandle != 0L) {
+        if (!released && sessionHandle != 0L) {
             synchronized(queueLock) {
                 requestedGeneration++
                 requestedSeekUs = clampedUs
@@ -403,15 +438,16 @@ private class FfmpegMediaPeriod(
     override fun reevaluateBuffer(positionUs: Long) = Unit
 
     fun release() {
+        released = true
         producerJob?.cancel()
         wakeProducer.close()
         scope.cancel()
-        val handleToClose = sessionHandle
-        val bridgeToClose = bridge
-        sessionHandle = 0L
-        bridge = null
-        if (handleToClose != 0L || bridgeToClose != null) {
-            CoroutineScope(SupervisorJob() + ioDispatchers.io).launch {
+        CoroutineScope(SupervisorJob() + ioDispatchers.io).launch {
+            synchronized(nativeSessionLock) {
+                val handleToClose = sessionHandle
+                val bridgeToClose = bridge
+                sessionHandle = 0L
+                bridge = null
                 if (handleToClose != 0L) {
                     FfmpegNativeBridge.closeSession(handleToClose)
                 }
