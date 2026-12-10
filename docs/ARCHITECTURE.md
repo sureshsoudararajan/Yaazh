@@ -55,16 +55,16 @@ Data Layer (Repositories, MediaStore, SAF, M3U, LRCLIB, Stats)
 ### Decoder Selection Pipeline
 1. **Format Probe (`AudioFormatDetector`):** Inspects magic bytes/headers (and MIME/extension fallback) to identify container & codec (`MP3`, `AAC`, `M4A`, `WAV`, `FLAC`, `OGG`, `OPUS`, `WMA`, `AIFF`, `ALAC`, `AMR`, `APE`, `WV`, `TTA`, `AC3`, `EAC3`, `DTS`, `DSF`/`DFF`, `MKA`, `CAF`).
 2. **Tier 1 — Native Android / Media3 Platform & Built-in Extractors:** MP3, AAC, M4A (AAC), WAV (PCM), FLAC, OGG Vorbis, Opus, AMR. Supports audio offload where hardware supports it.
-3. **Tier 2 — FFmpeg JNI Decoder (`libavformat` + `libavcodec` + `libswresample`):** Compiled with `-O3` and ARM NEON (`arm64-v8a` / `armeabi-v7a`). Custom Media3 `RenderersFactory` / `Renderer` + `MediaSource` / `DataSource` bridge decodes `ALAC`, `WMA`, `AIFF`, `APE`, `WV`, `TTA`, `AC3`, `EAC3`, `DTS`, `DSD` -> high-rate PCM, `MKA`, and `CAF`.
+3. **Tier 2 — FFmpeg JNI Decoder (`libavformat` + `libavcodec` + `libswresample`):** Compiled with `-O3` and ARM NEON (`arm64-v8a` / `armeabi-v7a`). Custom Media3 `RenderersFactory` / `Renderer` + `MediaSource` (`YaazhFfmpegMediaSource`) buffers decoded PCM on `Dispatchers.IO` with synchronized session release, explicit `AVERROR(EIO)` propagation, and UTF-16 JNI metadata decoding to play `ALAC`, `WMA`, `AIFF`, `APE`, `WV`, `TTA`, `AC3`, `EAC3`, `DTS`, `DSD` -> high-rate PCM, `MKA`, and `CAF`.
 4. **Error Handling:** Surfaces explicit `AudioDecoderException` codes with user-readable diagnostics.
 
 ### Playback, DSP & Home Widgets
-- **MediaSessionService:** Background playback, notification artwork/actions, lock screen controls, Bluetooth/Nearby Devices handling (`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` on Android 12+), and Android Auto `MediaLibraryService` browse tree.
-- **Audio Effects:** Custom `AudioProcessor` pipeline for ReplayGain, channel balance, mono downmix, soft-limited volume boost, speed/pitch (`SonicAudioProcessor`), and skip-silence, paired with Android `Equalizer`, `BassBoost`, `Virtualizer`, and `LoudnessEnhancer`.
-- **Direct Native Widgets (`app/widget/YaazhWidgets.kt`):** `AppWidgetProvider` + `RemoteViews` (`widget_live_compact.xml` / `widget_live_large.xml` + `initialLayout` placeholders) updated synchronously via `AppWidgetManager` with customizable theme styles, corner radius (`0–32 dp`), and transparency (`1%–100%`).
+- **MediaSessionService:** Background `YaazhMediaSessionService` with Media3 automatic foreground notifications, windowed active ExoPlayer queues (`±50` tracks with paginated browse tree via `PlaybackController.getQueueChildrenPage()`), lock screen controls, Bluetooth/headset routing (`AudioDeviceCallback`, `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN`), and Android Auto `MediaLibraryService` browse tree.
+- **Audio Effects:** Custom `AudioProcessor` pipeline for ReplayGain, channel balance, mono downmix, soft-limited volume boost, speed/pitch (`SonicAudioProcessor`), and skip-silence, paired with lazily attached and persisted Android `Equalizer`, `BassBoost`, `Virtualizer`, and `LoudnessEnhancer`.
+- **Direct Native Widgets (`app/widget/YaazhWidgets.kt`):** `AppWidgetProvider` + `RemoteViews` (`widget_live_compact.xml` / `widget_live_large.xml` + `initialLayout` placeholders) dispatched on `Dispatchers.Main`, with capped shape bitmap dimensions (`MAX_SHAPE_PIXELS = 48_000`), customizable theme styles, corner radius (`0–32 dp`), and transparency (`1%–100%`).
 
 ## 5. Security, Privacy & Reliability
 - Offline-first by default with zero telemetry, ads, or analytics; `INTERNET` is restricted solely to optional user-triggered LRCLIB lyrics queries (`docs/lyrics.md`).
 - Strict path validation, SAF `takePersistableUriPermission`, and optional All Files Access handling.
-- Corrupted media protection in Media3 & FFmpeg JNI and strict main-thread avoidance (`docs/performance.md`).
-- Explicit confirmation dialog before writing file metadata (`ID3`, `Vorbis Comments`, `MP4` atoms).
+- Non-destructive library rescans (`SongDao` `IGNORE` + `@Update`), corrupted media protection in Media3 & FFmpeg JNI, and strict main-thread avoidance (`docs/performance.md`).
+- Explicit confirmation dialog and `"wt"` write-failure backup restoration before writing file metadata (`ID3v2` on MP3 and `Vorbis Comments` on FLAC; unsupported containers fail explicitly).

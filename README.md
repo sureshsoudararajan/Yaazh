@@ -80,8 +80,8 @@ flowchart LR
 
 ### Dual-Tier Audio Playback & DSP Engine
 - **Broad Format Support:** Native Media3 (`MP3`, `AAC`, `WAV`, `FLAC`, `OGG Vorbis`, `Opus`, `AMR`) paired with a custom C++ JNI / LGPL-2.1 FFmpeg 7.1.1 pipeline supporting `ALAC`, `WMA` (`v1`/`v2`/`pro`/`lossless`), `AIFF`, `APE`, `WavPack`, `TTA`, `AC-3`, `E-AC-3`, `DTS`, `DSD` (`DSF`/`DFF`), `MKA`, and `CAF`.
-- **Media3 Session Service:** Persistent foreground `YaazhMediaSessionService` with lock-screen artwork/metadata, Bluetooth AVRCP controls, gapless playback, crossfade, fade-in/out on pause, speed (`0.5x–3.0x`) and pitch controls, skip silence, sleep timer, shake-to-skip, and per-track decoder diagnostics.
-- **Audio DSP & Equalizer:** Built-in `YaazhAudioProcessor` handling ReplayGain, soft-limited gain/volume boost, stereo balance, mono downmix, and a 5/10-band equalizer shipped with **15 built-in presets** plus custom user presets.
+- **Media3 Session Service:** Persistent foreground `YaazhMediaSessionService` with lock-screen artwork/metadata, windowed active ExoPlayer playback queue (`±50` tracks with paginated `MediaLibrarySession` browsing), Bluetooth AVRCP controls, gapless playback, crossfade, pause/resume fade, speed (`0.5x–3.0x`) and pitch controls, skip silence, sleep timer, shake-to-skip, startup session resume, and per-track decoder diagnostics.
+- **Audio DSP & Equalizer:** Built-in `YaazhAudioProcessor` handling ReplayGain, soft-limited gain/volume boost, stereo balance, mono downmix, and a lazily attached 5/10-band equalizer with persisted effect states, **14 built-in presets**, and custom user presets.
 
 ### Synced Lyrics & Cascading LRCLIB Lookup
 - **Priority Pipeline:** Checks local Room lyrics cache, then embedded tags (`ID3v2` `SYLT`/`USLT`, `FLAC` Vorbis comments, `MP4` `©lyr`), then same-folder `.lrc`/`.txt` sidecars, automatically filtering promotional site watermark lines before display.
@@ -92,7 +92,7 @@ flowchart LR
 - **Incremental Local Scanner:** Coroutine-backed MediaStore + Storage Access Framework (SAF) indexer with folder exclusion filters, `autoScanOnStartup` toggle, empty-scan wipe guard, 13 smart/browsing categories (`All Songs`, `Albums`, `Artists`, `Albums by Artist`, `Genres`, `Folders`, `Playlists`, `Recently Added`, `Recently Played`, `Most Played`, `Favorites`, `Downloads`, `Large Files`), and M3U/M3U8 playlist import/export.
 - **Lyrics Availability & Stats:** Shows a **Lyrics available** badge and filter chip on tracks with local/cached lyrics, and tracks actual playback listening duration alongside isolated `song_stats` play counts.
 - **Room FTS4 Instant Search:** Fast full-text search across tracks, artists, albums, and genres paired with audio format filter chips and synchronous `TextFieldValue` input handling to prevent fast-typing letter reordering.
-- **Background Tag & Art Editor:** View and edit ID3v2 / FLAC / MP4 metadata and embedded cover art cleanly off the main thread (`Dispatchers.IO`).
+- **Background Tag & Art Editor:** View metadata and edit `ID3v2` (MP3) / `Vorbis Comments` (FLAC) tags and embedded album art cleanly off the main thread (`Dispatchers.IO`) while preserving existing unedited frames and rolling back failed writes.
 
 ### Material 3 Customization & Home Screen Widgets
 - **Deep Personalization:** **12 theme color presets** (plus custom accent colors & Material You dynamic colors), Light / Dark / System / AMOLED Black modes (with high-contrast AMOLED Now Playing typography & controls), **12 Now Playing artwork styles** (Vinyl Disc, Holographic CD, Cassette Reels, Pulsing Halo, Vinyl + Sleeve, Orbit Rings, Material Card, Polaroid Frame, Hexagon Badge, Aurora Glow, Breathing Cover, Spinning Tile), **6 progress bar styles**, customizable Home sections, and list density controls.
@@ -104,24 +104,24 @@ flowchart LR
 
 Signed multi-architecture APKs, debug APKs, R8 `mapping.txt`, and `SHA256SUMS.txt` are published automatically on [GitHub Releases](https://github.com/sureshsoudararajan/Yaazh/releases) whenever a release tag (`v*`) is pushed.
 
-### Release Asset Matrix (`v1.0.1`)
+### Release Asset Matrix (`v1.0.2`)
 
 | Asset File | Target Devices / Purpose | Variant |
 | :--- | :--- | :--- |
-| `yaazh-v1.0.1-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
-| `yaazh-v1.0.1-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
-| `yaazh-v1.0.1-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
-| `yaazh-v1.0.1-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8) |
-| `yaazh-v1.0.1-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8) |
-| `yaazh-v1.0.1-debug.apk` | Single universal debug APK containing all 4 ABIs (`StrictMode` enabled) | Debug |
-| `yaazh-v1.0.1-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
+| `yaazh-v1.0.2-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
+| `yaazh-v1.0.2-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
+| `yaazh-v1.0.2-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
+| `yaazh-v1.0.2-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8) |
+| `yaazh-v1.0.2-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8) |
+| `yaazh-v1.0.2-debug.apk` | Single universal debug APK containing all 4 ABIs (`StrictMode` enabled) | Debug |
+| `yaazh-v1.0.2-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
 | `SHA256SUMS.txt` | Sorted SHA-256 digests covering all `.apk` & `mapping.txt` files | Integrity Manifest |
 
 Verify downloaded assets before installing:
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
-adb install -r yaazh-v1.0.1-arm64-v8a.apk
+adb install -r yaazh-v1.0.2-arm64-v8a.apk
 ```
 
 ---

@@ -1,4 +1,4 @@
-# Yaazh Development Status (`v1.0.1`)
+# Yaazh Development Status (`v1.0.2`)
 
 Current implementation, verification, and release readiness tracking for **Yaazh**.
 
@@ -28,7 +28,7 @@ Current implementation, verification, and release readiness tracking for **Yaazh
 | `:core:common` | [FormattersAndValidatorTest.kt](core/common/src/test/kotlin/com/sureshsoudararajan/yaazh/core/common/FormattersAndValidatorTest.kt) | Duration/bitrate formatters and path traversal safety |
 | `:core:database` | [YaazhDatabaseTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/YaazhDatabaseTest.kt) | Room schema v3, `MIGRATION_2_3` (`song_stats`), FTS4 full-text search, lyrics cache, playback listening time |
 | `:core:model` | [AudioFormatTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/AudioFormatTest.kt) | Supported audio formats & decoder tier metadata |
-| `:core:model` | [DefaultEqualizerPresetsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/DefaultEqualizerPresetsTest.kt) | Integrity of 15 built-in equalizer presets & band curves |
+| `:core:model` | [DefaultEqualizerPresetsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/DefaultEqualizerPresetsTest.kt) | Integrity of 14 built-in equalizer presets & band curves |
 | `:core:model` | [ThemeModelsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/ThemeModelsTest.kt) | Theme presets, player/progress styles, `1%–100%` widget transparency bounds |
 | `:core:ui` | [QrCodeGeneratorTest.kt](core/ui/src/test/kotlin/com/sureshsoudararajan/yaazh/core/ui/components/QrCodeGeneratorTest.kt) | UPI payment URI encoding & QR matrix generation |
 | `:data` | [LyricsSystemTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/lyrics/LyricsSystemTest.kt) | Promo watermark filtering, tag cleaning, cascading 3-pass LRCLIB search |
@@ -38,11 +38,19 @@ Current implementation, verification, and release readiness tracking for **Yaazh
 
 ## Release Build Matrix (`v*` Tag)
 
-When pushing a `v*` tag (such as `v1.0.1`), [release.yml](.github/workflows/release.yml) builds and attaches all 8 release assets after `apksigner` signature verification:
+When pushing a `v*` tag (such as `v1.0.2`), [release.yml](.github/workflows/release.yml) builds and attaches all 8 release assets after `apksigner` signature verification:
 
 - **Signed Release APKs:** `yaazh-<tag>-arm64-v8a.apk`, `yaazh-<tag>-armeabi-v7a.apk`, `yaazh-<tag>-x86_64.apk`, `yaazh-<tag>-x86.apk`, `yaazh-<tag>-universal.apk`
 - **Debug APK:** `yaazh-<tag>-debug.apk` (single universal APK containing all 4 ABIs)
 - **Symbol Mapping & Checksums:** `yaazh-<tag>-mapping.txt`, `SHA256SUMS.txt`
+
+---
+
+## `v1.0.2` Fixes & Enhancements
+
+- **MediaSession & Audio Stability:** Deleted redundant `onStartCommand()` loop in `YaazhMediaSessionService` (verified zero `NotificationProvider` log warnings across 65 s live playback on Android 11 emulator), windowed `PlaybackController` queues, offloaded FFmpeg reads/seeks off the playback thread with synchronized session teardown, propagated `EIO` errors and 4-byte UTF-8 JNI metadata, and lazily instantiated hardware `AudioEffect`s with DataStore persistence.
+- **Database, Scanner & Tag Editor Safety:** Made library rebuilds and `SongDao` upserts non-destructive (preserving FKs, playlists, ratings, favorites, stats, and lyrics), chunked SQLite deletes, replaced N+1 playlist queries with SQL `LEFT JOIN` summaries, enforced 150 MB size checks + write-failure backup rollback in `MetadataRepositoryImpl`, preserved unedited ID3v2/Vorbis tags, and guarded external URI synthetic track IDs against foreign-key crashes.
+- **Settings Wiring, Widgets, UI & Release Hardening:** Wired gapless playback, pause fade-in/out, headset plug/unplug behavior, startup position restore, lifecycle-gated shake-to-skip, and blurred artwork backdrops; gated/throttled Now Playing animations; capped `RemoteViews` bitmap memory; converted UI dialogs/forms to Bundle-safe `rememberSaveable`; fixed `baseline-prof.txt`, `resValues`/`shortcuts.xml`, and LRCLIB R8 keep rules.
 
 ---
 
