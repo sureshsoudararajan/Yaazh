@@ -233,11 +233,9 @@ class LibraryRepositoryImpl @Inject constructor(
         runCatching {
             val excluded = preferencesDataSource.excludedFolders.first()
             val safUris = preferencesDataSource.safTreeUris.first()
-            val existingByUri = if (forceRebuild) {
-                emptyMap()
-            } else {
-                songDao.getAllSnapshot().associateBy { it.contentUri }
-            }
+            // Always snapshot existing rows so even forceRebuild updates in-place instead of
+            // clearing the table and cascading-deleting playlists, lyrics, stats, and history.
+            val existingByUri = songDao.getAllSnapshot().associateBy { it.contentUri }
 
             val mediaCandidates = scanner.queryMediaStoreCandidates(excluded)
             val safCandidates = scanner.querySafCandidates(safUris, excluded)
@@ -246,9 +244,6 @@ class LibraryRepositoryImpl @Inject constructor(
             val total = combined.size
             val pendingInserts = mutableListOf<SongEntity>()
             val pendingUpdates = mutableListOf<SongEntity>()
-            if (forceRebuild) {
-                songDao.clearAll()
-            }
 
             combined.forEachIndexed { idx, candidate ->
                 val existing = existingByUri[candidate.contentUri]
@@ -259,7 +254,7 @@ class LibraryRepositoryImpl @Inject constructor(
 
                 if (!unchanged) {
                     val enriched = scanner.enrichCandidate(candidate, existing)
-                    if (existing != null && !forceRebuild) {
+                    if (existing != null) {
                         pendingUpdates += enriched
                     } else {
                         pendingInserts += enriched
@@ -297,38 +292,28 @@ class LibraryRepositoryImpl @Inject constructor(
                 pendingUpdates.clear()
             }
 
-            if (!forceRebuild) {
-                val removed = if (combined.isEmpty()) {
-                    // Guard against wiping the library when MediaStore/SAF returns empty
-                    // (e.g., revoked audio permission or temporarily unmounted storage).
-                    0
+            val removed = if (combined.isEmpty()) {
+                // Guard against wiping the library when MediaStore/SAF returns empty
+                // (e.g., revoked audio permission or temporarily unmounted storage).
+                0
+            } else {
+                val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
+                val missingIds = existingByUri.values
+                    .filter { it.contentUri !in validSet }
+                    .map { it.id }
+                if (missingIds.isNotEmpty()) {
+                    missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
                 } else {
-                    val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
-                    val missingIds = existingByUri.values
-                        .filter { it.contentUri !in validSet }
-                        .map { it.id }
-                    if (missingIds.isNotEmpty()) {
-                        missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
-                    } else {
-                        0
-                    }
+                    0
                 }
-                val duplicates = findDuplicates().size
-                _scanProgress.value = ScanProgress(
-                    isScanning = false,
-                    scannedCount = total,
-                    totalCount = total,
-                    duplicatesFound = duplicates,
-                    missingRemoved = removed,
-                )
-                return@withContext
             }
-
+            val duplicates = findDuplicates().size
             _scanProgress.value = ScanProgress(
                 isScanning = false,
                 scannedCount = total,
                 totalCount = total,
-                duplicatesFound = findDuplicates().size,
+                duplicatesFound = duplicates,
+                missingRemoved = removed,
             )
         }.onFailure { err ->
             _scanProgress.value = ScanProgress(

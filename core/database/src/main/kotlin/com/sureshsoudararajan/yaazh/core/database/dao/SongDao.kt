@@ -182,11 +182,55 @@ interface SongDao {
     @Query("SELECT * FROM songs")
     suspend fun getAllSnapshot(): List<SongEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(songs: List<SongEntity>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(songs: List<SongEntity>): List<Long>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(song: SongEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(song: SongEntity): Long
+
+    /**
+     * Inserts or updates [songs] without `OnConflictStrategy.REPLACE`, because SQLite `REPLACE`
+     * executes a delete before insert and cascades away playlists, lyrics, stats, and history.
+     */
+    @Transaction
+    suspend fun upsertAll(songs: List<SongEntity>) {
+        if (songs.isEmpty()) return
+        val rowIds = insertAllIgnore(songs)
+        val toUpdate = ArrayList<SongEntity>()
+        songs.forEachIndexed { index, song ->
+            if (rowIds.getOrNull(index) == -1L) {
+                val resolved = when {
+                    song.id > 0L && getById(song.id) != null -> song
+                    else -> getByContentUri(song.contentUri)?.let { existing ->
+                        song.copy(id = existing.id)
+                    }
+                }
+                if (resolved != null) {
+                    toUpdate.add(resolved)
+                }
+            }
+        }
+        if (toUpdate.isNotEmpty()) {
+            updateAll(toUpdate)
+        }
+    }
+
+    /**
+     * Inserts or updates a single [song] in place without triggering `ON DELETE CASCADE`.
+     */
+    @Transaction
+    suspend fun upsert(song: SongEntity): Long {
+        val insertedId = insertIgnore(song)
+        if (insertedId != -1L) return insertedId
+        val resolved = when {
+            song.id > 0L && getById(song.id) != null -> song
+            else -> getByContentUri(song.contentUri)?.let { existing ->
+                song.copy(id = existing.id)
+            }
+        } ?: return -1L
+        update(resolved)
+        return resolved.id
+    }
 
     @Update
     suspend fun update(song: SongEntity)
