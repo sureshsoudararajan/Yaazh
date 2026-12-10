@@ -65,12 +65,6 @@ class YaazhMediaSessionService : MediaLibraryService() {
         triggerNotificationUpdate()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val result = super.onStartCommand(intent, flags, startId)
-        triggerNotificationUpdate()
-        return result
-    }
-
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaLibrarySession
 
