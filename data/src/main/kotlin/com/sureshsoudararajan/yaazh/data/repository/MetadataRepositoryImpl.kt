@@ -88,7 +88,7 @@ class MetadataRepositoryImpl @Inject constructor(
             }
 
             val fileWritten = if (updatedBytes !== fileBytes) {
-                writeTargetBytes(entity.contentUri, entity.filePath, updatedBytes)
+                writeTargetBytes(entity.contentUri, entity.filePath, updatedBytes, fileBytes)
             } else {
                 true
             }
@@ -144,29 +144,74 @@ class MetadataRepositoryImpl @Inject constructor(
     private fun readSourceBytes(contentUri: String, filePath: String): ByteArray? = runCatching {
         if (filePath.startsWith("/") && PathValidator.isSafeLocalFile(filePath)) {
             val f = File(filePath)
-            if (f.exists() && f.canRead() && f.length() <= 150L * 1024 * 1024) {
+            if (f.exists() && f.canRead()) {
+                if (f.length() > MAX_TAG_EDIT_BYTES) return@runCatching null
                 return@runCatching f.readBytes()
             }
         }
-        context.contentResolver.openInputStream(contentUri.toUri())?.use { it.readBytes() }
+        val uri = contentUri.toUri()
+        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+            if (afd.length > MAX_TAG_EDIT_BYTES) return@runCatching null
+        }
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_TAG_EDIT_BYTES) return@runCatching null
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        }
     }.getOrNull()
 
-    private fun writeTargetBytes(contentUri: String, filePath: String, bytes: ByteArray): Boolean = runCatching {
+    private fun writeTargetBytes(
+        contentUri: String,
+        filePath: String,
+        bytes: ByteArray,
+        backupBytes: ByteArray,
+    ): Boolean {
         if (filePath.startsWith("/") && PathValidator.isSafeLocalFile(filePath)) {
-            val target = File(filePath)
-            if (target.canWrite()) {
-                val temp = File(target.parentFile, ".${target.name}.yaazh.tmp")
-                temp.writeBytes(bytes)
-                if (temp.renameTo(target)) return@runCatching true
-                temp.delete()
+            val writtenLocally = runCatching {
+                val target = File(filePath)
+                if (target.canWrite()) {
+                    val temp = File(target.parentFile, ".${target.name}.yaazh.tmp")
+                    temp.writeBytes(bytes)
+                    if (temp.renameTo(target)) return@runCatching true
+                    temp.delete()
+                }
+                false
+            }.getOrDefault(false)
+            if (writtenLocally) return true
+        }
+        val uri = contentUri.toUri()
+        var openedAndTruncated = false
+        val uriResult = runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                openedAndTruncated = true
+                out.write(bytes)
+                out.flush()
+                true
+            } ?: false
+        }
+        if (uriResult.getOrDefault(false)) return true
+        if (openedAndTruncated) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { restore ->
+                    restore.write(backupBytes)
+                    restore.flush()
+                }
             }
         }
-        context.contentResolver.openOutputStream(contentUri.toUri(), "wt")?.use { out ->
-            out.write(bytes)
-            out.flush()
-            true
-        } ?: false
-    }.getOrDefault(false)
+        return false
+    }
+
+    private companion object {
+        const val MAX_TAG_EDIT_BYTES = 150L * 1024 * 1024
+    }
 }
 
 /**
