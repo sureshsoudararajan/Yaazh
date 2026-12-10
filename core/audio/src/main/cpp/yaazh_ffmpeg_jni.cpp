@@ -143,42 +143,69 @@ void destroySession(JNIEnv *env, FfmpegSession *session) {
     delete session;
 }
 
-std::string sanitizeUtf8(const std::string &input) {
-    std::string out;
-    out.reserve(input.size());
+jstring safeJString(JNIEnv *env, const std::string &s) {
+    if (s.empty()) return env->NewStringUTF("");
+    std::vector<jchar> utf16;
+    utf16.reserve(s.size());
     size_t i = 0;
-    while (i < input.size()) {
-        unsigned char c = static_cast<unsigned char>(input[i]);
+    const size_t n = s.size();
+    while (i < n) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
         if (c == 0) {
-            break; // stop at embedded NUL (Modified UTF-8 forbids raw 0x00)
+            break;
         } else if (c < 0x80) {
-            out.push_back(static_cast<char>(c));
+            utf16.push_back(static_cast<jchar>(c));
             ++i;
-        } else if ((c & 0xE0) == 0xC0 && i + 1 < input.size() &&
-                   (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
-                   c >= 0xC2) {
-            out.push_back(input[i]);
-            out.push_back(input[i + 1]);
-            i += 2;
-        } else if ((c & 0xF0) == 0xE0 && i + 2 < input.size() &&
-                   (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
-                   (static_cast<unsigned char>(input[i + 2]) & 0xC0) == 0x80) {
-            out.push_back(input[i]);
-            out.push_back(input[i + 1]);
-            out.push_back(input[i + 2]);
-            i += 3;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < n) {
+            unsigned char b1 = static_cast<unsigned char>(s[i + 1]);
+            if ((b1 & 0xC0) == 0x80 && c >= 0xC2) {
+                uint32_t cp = ((c & 0x1Fu) << 6) | (b1 & 0x3Fu);
+                utf16.push_back(static_cast<jchar>(cp));
+                i += 2;
+            } else {
+                utf16.push_back(0xFFFD);
+                ++i;
+            }
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < n) {
+            unsigned char b1 = static_cast<unsigned char>(s[i + 1]);
+            unsigned char b2 = static_cast<unsigned char>(s[i + 2]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+                if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                    utf16.push_back(static_cast<jchar>(cp));
+                } else {
+                    utf16.push_back(0xFFFD);
+                }
+                i += 3;
+            } else {
+                utf16.push_back(0xFFFD);
+                ++i;
+            }
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < n) {
+            unsigned char b1 = static_cast<unsigned char>(s[i + 1]);
+            unsigned char b2 = static_cast<unsigned char>(s[i + 2]);
+            unsigned char b3 = static_cast<unsigned char>(s[i + 3]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) | ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+                if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                    cp -= 0x10000;
+                    utf16.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+                    utf16.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+                } else {
+                    utf16.push_back(0xFFFD);
+                }
+                i += 4;
+            } else {
+                utf16.push_back(0xFFFD);
+                ++i;
+            }
         } else {
-            // Skip invalid/4-byte sequences not safe for JNI Modified UTF-8
-            out.push_back('?');
+            utf16.push_back(0xFFFD);
             ++i;
         }
     }
-    return out;
-}
-
-jstring safeJString(JNIEnv *env, const std::string &s) {
-    std::string clean = sanitizeUtf8(s);
-    return env->NewStringUTF(clean.c_str());
+    if (utf16.empty()) return env->NewStringUTF("");
+    return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
 }
 
 std::string lookupDict(AVDictionary *dict1, AVDictionary *dict2, const char *key) {
