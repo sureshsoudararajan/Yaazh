@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,19 +42,19 @@ fun MetadataEditorDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var title by remember(initial) { mutableStateOf(initial.title) }
-    var artist by remember(initial) { mutableStateOf(initial.artist) }
-    var album by remember(initial) { mutableStateOf(initial.album) }
-    var albumArtist by remember(initial) { mutableStateOf(initial.albumArtist) }
-    var genre by remember(initial) { mutableStateOf(initial.genre) }
-    var year by remember(initial) { mutableStateOf(if (initial.year > 0) initial.year.toString() else "") }
-    var track by remember(initial) { mutableStateOf(if (initial.trackNumber > 0) initial.trackNumber.toString() else "") }
-    var disc by remember(initial) { mutableStateOf(if (initial.discNumber > 0) initial.discNumber.toString() else "") }
-    var composer by remember(initial) { mutableStateOf(initial.composer) }
-    var lyrics by remember(initial) { mutableStateOf(initial.lyrics.orEmpty()) }
-    var newArtBytes by remember(initial) { mutableStateOf<ByteArray?>(initial.newArtworkBytes) }
-    var removeArt by remember(initial) { mutableStateOf(initial.removeArtwork) }
-    var showWriteConfirmation by remember { mutableStateOf(false) }
+    var title by rememberSaveable(initial.songId) { mutableStateOf(initial.title) }
+    var artist by rememberSaveable(initial.songId) { mutableStateOf(initial.artist) }
+    var album by rememberSaveable(initial.songId) { mutableStateOf(initial.album) }
+    var albumArtist by rememberSaveable(initial.songId) { mutableStateOf(initial.albumArtist) }
+    var genre by rememberSaveable(initial.songId) { mutableStateOf(initial.genre) }
+    var year by rememberSaveable(initial.songId) { mutableStateOf(if (initial.year > 0) initial.year.toString() else "") }
+    var track by rememberSaveable(initial.songId) { mutableStateOf(if (initial.trackNumber > 0) initial.trackNumber.toString() else "") }
+    var disc by rememberSaveable(initial.songId) { mutableStateOf(if (initial.discNumber > 0) initial.discNumber.toString() else "") }
+    var composer by rememberSaveable(initial.songId) { mutableStateOf(initial.composer) }
+    var lyrics by rememberSaveable(initial.songId) { mutableStateOf(initial.lyrics.orEmpty()) }
+    var newArtBytes by remember(initial.songId) { mutableStateOf<ByteArray?>(initial.newArtworkBytes) }
+    var removeArt by rememberSaveable(initial.songId) { mutableStateOf(initial.removeArtwork) }
+    var showWriteConfirmation by rememberSaveable { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),

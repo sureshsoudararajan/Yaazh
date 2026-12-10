@@ -61,13 +61,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.common.Formatters
-import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.model.SmartPlaylistType
 import com.sureshsoudararajan.yaazh.core.ui.components.EmptyStateCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhArtwork
@@ -88,13 +88,20 @@ fun PlaylistRoute(
         }
     }
 
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var showSmartDialog by remember { mutableStateOf(false) }
-    var showAddSongsDialog by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<Playlist?>(null) }
-    var nameInput by remember { mutableStateOf("") }
-    var smartType by remember { mutableStateOf(SmartPlaylistType.RECENTLY_ADDED) }
-    var smartFilter by remember { mutableStateOf("") }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var showSmartDialog by rememberSaveable { mutableStateOf(false) }
+    var showAddSongsDialog by rememberSaveable { mutableStateOf(false) }
+    var renameTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var nameInput by rememberSaveable { mutableStateOf("") }
+    var smartType by rememberSaveable { mutableStateOf(SmartPlaylistType.RECENTLY_ADDED) }
+    var smartFilter by rememberSaveable { mutableStateOf("") }
+
+    val renameTarget = remember(renameTargetId, state.playlists, state.selectedPlaylist) {
+        renameTargetId?.let { id ->
+            state.selectedPlaylist?.takeIf { it.id == id }
+                ?: state.playlists.firstOrNull { it.id == id }
+        }
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -139,7 +146,7 @@ fun PlaylistRoute(
                             IconButton(
                                 onClick = {
                                     nameInput = selected.name
-                                    renameTarget = selected
+                                    renameTargetId = selected.id
                                 },
                             ) {
                                 Icon(Icons.Rounded.Edit, contentDescription = "Rename playlist")
@@ -420,7 +427,7 @@ fun PlaylistRoute(
 
     renameTarget?.let { target ->
         AlertDialog(
-            onDismissRequest = { renameTarget = null },
+            onDismissRequest = { renameTargetId = null },
             title = { Text("Rename Playlist") },
             text = {
                 OutlinedTextField(
@@ -434,18 +441,19 @@ fun PlaylistRoute(
                 TextButton(
                     onClick = {
                         viewModel.renamePlaylist(target.id, nameInput)
-                        renameTarget = null
+                        renameTargetId = null
                     },
                 ) { Text("Rename") }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+                TextButton(onClick = { renameTargetId = null }) { Text("Cancel") }
             },
         )
     }
 
     if (showAddSongsDialog && selected != null) {
-        var checkedIds by remember { mutableStateOf(emptySet<Long>()) }
+        var checkedIdsArray by rememberSaveable { mutableStateOf(longArrayOf()) }
+        val checkedIds = remember(checkedIdsArray) { checkedIdsArray.toSet() }
         AlertDialog(
             onDismissRequest = { showAddSongsDialog = false },
             title = { Text("Add Songs to ${selected.name}") },
@@ -455,13 +463,13 @@ fun PlaylistRoute(
                         val checked = song.id in checkedIds
                         ListItem(
                             modifier = Modifier.clickable {
-                                checkedIds = if (checked) checkedIds - song.id else checkedIds + song.id
+                                checkedIdsArray = (if (checked) checkedIds - song.id else checkedIds + song.id).toLongArray()
                             },
                             leadingContent = {
                                 Checkbox(
                                     checked = checked,
                                     onCheckedChange = {
-                                        checkedIds = if (checked) checkedIds - song.id else checkedIds + song.id
+                                        checkedIdsArray = (if (checked) checkedIds - song.id else checkedIds + song.id).toLongArray()
                                     },
                                 )
                             },
@@ -474,7 +482,7 @@ fun PlaylistRoute(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.addSongs(selected.id, checkedIds.toList())
+                        viewModel.addSongs(selected.id, checkedIdsArray.toList())
                         showAddSongsDialog = false
                     },
                 ) { Text("Add (${checkedIds.size})") }

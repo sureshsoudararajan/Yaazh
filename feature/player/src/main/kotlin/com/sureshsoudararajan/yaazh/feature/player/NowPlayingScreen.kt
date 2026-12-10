@@ -94,6 +94,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -205,13 +206,13 @@ fun NowPlayingRoute(
         label = "now_playing_bg",
     )
 
-    var showQueueSheet by remember { mutableStateOf(false) }
-    var showLyricsSheet by remember { mutableStateOf(false) }
-    var fullScreenLyrics by remember { mutableStateOf(false) }
-    var showSleepTimerDialog by remember { mutableStateOf(false) }
-    var showSpeedPitchDialog by remember { mutableStateOf(false) }
-    var showVisualStyleSheet by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var showLyricsSheet by rememberSaveable { mutableStateOf(false) }
+    var fullScreenLyrics by rememberSaveable { mutableStateOf(false) }
+    var showSleepTimerDialog by rememberSaveable { mutableStateOf(false) }
+    var showSpeedPitchDialog by rememberSaveable { mutableStateOf(false) }
+    var showVisualStyleSheet by rememberSaveable { mutableStateOf(false) }
+    var showMoreMenu by rememberSaveable { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -732,8 +733,8 @@ private fun QueueBottomSheet(
     onClearQueue: () -> Unit,
     onSaveAsPlaylist: (String) -> Unit,
 ) {
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var playlistName by remember { mutableStateOf("") }
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    var playlistName by rememberSaveable { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
@@ -895,27 +896,27 @@ private fun LyricsPanel(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showManualSearchDialog by remember { mutableStateOf(false) }
-    var searchTitleInput by remember(song.id) {
+    var showEditDialog by rememberSaveable { mutableStateOf(false) }
+    var showManualSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var searchTitleInput by rememberSaveable(song.id) {
         mutableStateOf(
             song.title.takeIf { it.isNotBlank() && !it.equals("Unknown Title", true) }
                 ?: song.fileName.substringBeforeLast('.').replace('_', ' ').trim(),
         )
     }
-    var searchArtistInput by remember(song.id) {
+    var searchArtistInput by rememberSaveable(song.id) {
         mutableStateOf(
             song.artist.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", true) }.orEmpty(),
         )
     }
-    var editedText by remember(lyrics) { mutableStateOf(lyrics?.rawText.orEmpty()) }
+    var editedText by rememberSaveable(lyrics?.songId, lyrics?.rawText) { mutableStateOf(lyrics?.rawText.orEmpty()) }
     val lrcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) onImportLrc(uri.toString())
     }
 
     val listState = rememberLazyListState()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
-    var autoScrollPaused by remember(song.id, lyrics?.rawText) { mutableStateOf(false) }
+    var autoScrollPaused by rememberSaveable(song.id, lyrics?.rawText) { mutableStateOf(false) }
 
     LaunchedEffect(isDragged) {
         if (isDragged) {
@@ -1335,8 +1336,8 @@ private fun SpeedPitchDialog(
     onApply: (Float, Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var s by remember(speed) { mutableFloatStateOf(speed) }
-    var p by remember(pitch) { mutableFloatStateOf(pitch) }
+    var s by rememberSaveable(speed) { mutableFloatStateOf(speed) }
+    var p by rememberSaveable(pitch) { mutableFloatStateOf(pitch) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
