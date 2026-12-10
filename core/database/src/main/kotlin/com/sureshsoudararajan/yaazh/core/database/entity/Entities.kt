@@ -231,3 +231,10 @@ data class GenreAggregationRow(
     @ColumnInfo(name = "song_count") val songCount: Int,
     @ColumnInfo(name = "total_duration_ms") val totalDurationMs: Long,
 )
+
+data class PlaylistSummaryRow(
+    @Embedded val playlist: PlaylistEntity,
+    @ColumnInfo(name = "song_count") val songCount: Int,
+    @ColumnInfo(name = "total_duration_ms") val totalDurationMs: Long,
+    @ColumnInfo(name = "artwork_uri") val artworkUri: String?,
+)
