@@ -1,7 +1,9 @@
 package com.sureshsoudararajan.yaazh.data.repository
 
+import android.app.RecoverableSecurityException
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
@@ -74,29 +76,24 @@ class MetadataRepositoryImpl @Inject constructor(
             val entity = songDao.getById(request.songId)
                 ?: return@withContext AppResult.Error("Song not found in database")
             val format = AudioFormat.entries.firstOrNull { it.name == entity.audioFormatName } ?: AudioFormat.UNKNOWN
+            if (format != AudioFormat.MP3 && format != AudioFormat.FLAC) {
+                return@withContext AppResult.Error(
+                    "In-file tag editing is only supported for MP3 and FLAC files (${format.displayName} cannot be rewritten).",
+                )
+            }
 
             val fileBytes = readSourceBytes(entity.contentUri, entity.filePath)
-                ?: return@withContext AppResult.Error("Cannot read audio file bytes; check storage access.")
+                ?: return@withContext AppResult.Error("Cannot read audio file bytes (or file exceeds 150 MB tag editor limit).")
 
             val updatedBytes: ByteArray = when (format) {
                 AudioFormat.MP3 -> Id3v2TagWriter.rewriteMp3WithId3v2(fileBytes, request)
                 AudioFormat.FLAC -> FlacTagWriter.rewriteFlacVorbisComments(fileBytes, request)
-                else -> {
-                    // For formats without in-place container rewriters (or read-only SAF), update library DB & artwork cache cleanly
-                    fileBytes
-                }
+                else -> return@withContext AppResult.Error("Unsupported audio format: ${format.displayName}")
             }
 
-            val fileWritten = if (updatedBytes !== fileBytes) {
-                writeTargetBytes(entity.contentUri, entity.filePath, updatedBytes, fileBytes)
-            } else {
-                true
-            }
-
-            if (!fileWritten) {
-                return@withContext AppResult.Error(
-                    "Android Scoped Storage denied write access to this file. Grant write access via SAF folder selection or system write prompt.",
-                )
+            val writeError = writeTargetBytes(entity.contentUri, entity.filePath, updatedBytes, fileBytes)
+            if (writeError != null) {
+                return@withContext AppResult.Error(writeError)
             }
 
             var updatedArtUri = entity.artworkUri
@@ -173,7 +170,7 @@ class MetadataRepositoryImpl @Inject constructor(
         filePath: String,
         bytes: ByteArray,
         backupBytes: ByteArray,
-    ): Boolean {
+    ): String? {
         if (filePath.startsWith("/") && PathValidator.isSafeLocalFile(filePath)) {
             val writtenLocally = runCatching {
                 val target = File(filePath)
@@ -185,7 +182,7 @@ class MetadataRepositoryImpl @Inject constructor(
                 }
                 false
             }.getOrDefault(false)
-            if (writtenLocally) return true
+            if (writtenLocally) return null
         }
         val uri = contentUri.toUri()
         var openedAndTruncated = false
@@ -197,7 +194,7 @@ class MetadataRepositoryImpl @Inject constructor(
                 true
             } ?: false
         }
-        if (uriResult.getOrDefault(false)) return true
+        if (uriResult.getOrDefault(false)) return null
         if (openedAndTruncated) {
             runCatching {
                 context.contentResolver.openOutputStream(uri, "wt")?.use { restore ->
@@ -206,7 +203,17 @@ class MetadataRepositoryImpl @Inject constructor(
                 }
             }
         }
-        return false
+        val err = uriResult.exceptionOrNull()
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && err is RecoverableSecurityException ->
+                "System write approval is required to modify this file under Scoped Storage."
+            err is SecurityException ->
+                "Android Scoped Storage denied write access to this file. Grant access via SAF folder selection."
+            err != null ->
+                "Failed to save tags to file: ${err.localizedMessage ?: err::class.java.simpleName}"
+            else ->
+                "Could not open file for writing. Grant write access via SAF folder selection."
+        }
     }
 
     private companion object {
