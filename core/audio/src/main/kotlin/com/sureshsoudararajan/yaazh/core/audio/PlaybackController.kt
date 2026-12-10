@@ -594,10 +594,23 @@ class PlaybackController @Inject constructor(
     fun updateSongInQueue(updatedSong: Song) {
         scope.launch {
             var changed = false
+            val p = player
+            val newMediaItem by lazy { updatedSong.toMediaItem() }
             queueSongs.forEachIndexed { idx, existing ->
                 if (existing.id == updatedSong.id) {
                     queueSongs[idx] = updatedSong
                     changed = true
+                    if (p != null && idx in windowStartIndex until windowEndExclusive) {
+                        val localIdx = idx - windowStartIndex
+                        if (localIdx in 0 until p.mediaItemCount) {
+                            p.replaceMediaItem(localIdx, newMediaItem)
+                        }
+                    }
+                }
+            }
+            unshuffledQueue?.forEachIndexed { idx, existing ->
+                if (existing.id == updatedSong.id) {
+                    unshuffledQueue?.set(idx, updatedSong)
                 }
             }
             if (changed) {
