@@ -1,10 +1,13 @@
 package com.sureshsoudararajan.yaazh.feature.player
 
+import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -91,12 +94,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -105,7 +114,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.palette.graphics.Palette
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -147,13 +159,16 @@ fun NowPlayingRoute(
         }
     }
 
-    // Extract dynamic accent background from album artwork
+    // Extract dynamic accent background and optional frosted backdrop from album artwork
     val fallbackBg = MaterialTheme.colorScheme.surface
+    val blurEnabled = state.appearance.blurEffectsEnabled
     var artworkAccentColor by remember { mutableStateOf<Color?>(null) }
-    LaunchedEffect(song?.artworkUri) {
+    var artworkBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(song?.artworkUri, blurEnabled) {
         val uri = song?.artworkUri
         if (uri.isNullOrBlank()) {
             artworkAccentColor = null
+            artworkBackdrop = null
             return@LaunchedEffect
         }
         val extracted = withContext(Dispatchers.IO) {
@@ -168,10 +183,22 @@ fun NowPlayingRoute(
                 val bmp = (res?.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
                 val palette = Palette.from(bmp).generate()
                 val swatch = palette.darkVibrantSwatch ?: palette.vibrantSwatch ?: palette.mutedSwatch
-                swatch?.rgb?.let(::Color)
+                val accent = swatch?.rgb?.let(::Color)
+                val backdrop = if (blurEnabled) {
+                    val safeBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        bmp.copy(Bitmap.Config.ARGB_8888, false)
+                    } else {
+                        Bitmap.createScaledBitmap(bmp, 24, 24, true)
+                    }
+                    safeBmp.asImageBitmap()
+                } else {
+                    null
+                }
+                accent to backdrop
             }.getOrNull()
         }
-        artworkAccentColor = extracted
+        artworkAccentColor = extracted?.first
+        artworkBackdrop = extracted?.second
     }
 
     val animatedTint by animateColorAsState(
@@ -179,20 +206,56 @@ fun NowPlayingRoute(
         label = "now_playing_bg",
     )
 
-    var showQueueSheet by remember { mutableStateOf(false) }
-    var showLyricsSheet by remember { mutableStateOf(false) }
-    var fullScreenLyrics by remember { mutableStateOf(false) }
-    var showSleepTimerDialog by remember { mutableStateOf(false) }
-    var showSpeedPitchDialog by remember { mutableStateOf(false) }
-    var showVisualStyleSheet by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var showLyricsSheet by rememberSaveable { mutableStateOf(false) }
+    var fullScreenLyrics by rememberSaveable { mutableStateOf(false) }
+    var showSleepTimerDialog by rememberSaveable { mutableStateOf(false) }
+    var showSpeedPitchDialog by rememberSaveable { mutableStateOf(false) }
+    var showVisualStyleSheet by rememberSaveable { mutableStateOf(false) }
+    var showMoreMenu by rememberSaveable { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(fallbackBg)
-            .background(Brush.verticalGradient(listOf(animatedTint, fallbackBg))),
+            .background(fallbackBg),
     ) {
+        val backdrop = artworkBackdrop
+        if (blurEnabled && backdrop != null) {
+            Image(
+                bitmap = backdrop,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+                alpha = 0.42f,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(48.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                animatedTint,
+                                fallbackBg.copy(alpha = 0.88f),
+                            ),
+                        ),
+                    ),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(animatedTint, fallbackBg))),
+            )
+        }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -309,12 +372,15 @@ fun NowPlayingRoute(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
+                val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+                val isResumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+                val isSheetCovering = showQueueSheet || showLyricsSheet || fullScreenLyrics
                 NowPlayingBody(
                     song = song,
                     layout = state.appearance.nowPlayingLayout,
                     artworkStyle = state.appearance.artworkPlayerStyle,
                     progressBarStyle = state.appearance.progressBarStyle,
-                    animationsEnabled = state.appearance.animationsEnabled,
+                    animationsEnabled = state.appearance.animationsEnabled && isResumed && !isSheetCovering,
                     positionMs = playback.positionMs,
                     durationMs = playback.durationMs,
                     isPlaying = playback.isPlaying,
@@ -414,14 +480,6 @@ fun NowPlayingRoute(
             onSelectArtworkStyle = viewModel::setArtworkPlayerStyle,
             onSelectProgressStyle = viewModel::setProgressBarStyle,
             onDismiss = { showVisualStyleSheet = false },
-        )
-    }
-
-    state.metadataDraft?.let { draft ->
-        MetadataEditorDialog(
-            initial = draft,
-            onDismiss = viewModel::dismissMetadataEditor,
-            onConfirmSave = viewModel::commitMetadataEdit,
         )
     }
 }
@@ -675,8 +733,8 @@ private fun QueueBottomSheet(
     onClearQueue: () -> Unit,
     onSaveAsPlaylist: (String) -> Unit,
 ) {
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var playlistName by remember { mutableStateOf("") }
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    var playlistName by rememberSaveable { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
@@ -838,27 +896,27 @@ private fun LyricsPanel(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showManualSearchDialog by remember { mutableStateOf(false) }
-    var searchTitleInput by remember(song.id) {
+    var showEditDialog by rememberSaveable { mutableStateOf(false) }
+    var showManualSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var searchTitleInput by rememberSaveable(song.id) {
         mutableStateOf(
             song.title.takeIf { it.isNotBlank() && !it.equals("Unknown Title", true) }
                 ?: song.fileName.substringBeforeLast('.').replace('_', ' ').trim(),
         )
     }
-    var searchArtistInput by remember(song.id) {
+    var searchArtistInput by rememberSaveable(song.id) {
         mutableStateOf(
             song.artist.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", true) }.orEmpty(),
         )
     }
-    var editedText by remember(lyrics) { mutableStateOf(lyrics?.rawText.orEmpty()) }
+    var editedText by rememberSaveable(lyrics?.songId, lyrics?.rawText) { mutableStateOf(lyrics?.rawText.orEmpty()) }
     val lrcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) onImportLrc(uri.toString())
     }
 
     val listState = rememberLazyListState()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
-    var autoScrollPaused by remember(song.id, lyrics?.rawText) { mutableStateOf(false) }
+    var autoScrollPaused by rememberSaveable(song.id, lyrics?.rawText) { mutableStateOf(false) }
 
     LaunchedEffect(isDragged) {
         if (isDragged) {
@@ -1278,8 +1336,8 @@ private fun SpeedPitchDialog(
     onApply: (Float, Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var s by remember(speed) { mutableFloatStateOf(speed) }
-    var p by remember(pitch) { mutableFloatStateOf(pitch) }
+    var s by rememberSaveable(speed) { mutableFloatStateOf(speed) }
+    var p by rememberSaveable(pitch) { mutableFloatStateOf(pitch) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

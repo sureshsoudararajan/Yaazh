@@ -8,6 +8,7 @@ import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
 import com.sureshsoudararajan.yaazh.domain.repository.SearchRepository
 import com.sureshsoudararajan.yaazh.domain.repository.SearchResults
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -74,7 +76,9 @@ class SearchViewModel @Inject constructor(
             results = results.copy(songs = filteredSongs),
             recentSearches = recent,
         )
-    }.stateIn(
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SearchUiState(),

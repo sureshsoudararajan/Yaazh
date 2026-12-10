@@ -11,6 +11,7 @@ import com.sureshsoudararajan.yaazh.core.database.entity.LyricsEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistSongCrossRef
+import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistSummaryRow
 import com.sureshsoudararajan.yaazh.core.database.entity.SearchHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongStatsEntity
@@ -23,6 +24,29 @@ interface PlaylistDao {
 
     @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
     suspend fun getPlaylistById(playlistId: Long): PlaylistEntity?
+
+    @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
+    fun observePlaylistById(playlistId: Long): Flow<PlaylistEntity?>
+
+    @Query(
+        """
+        SELECT playlists.*,
+               COUNT(songs.id) AS song_count,
+               COALESCE(SUM(songs.duration_ms), 0) AS total_duration_ms,
+               (
+                   SELECT s2.artwork_uri FROM songs s2
+                   INNER JOIN playlist_songs ps2 ON s2.id = ps2.song_id
+                   WHERE ps2.playlist_id = playlists.id AND s2.artwork_uri IS NOT NULL
+                   ORDER BY ps2.position ASC LIMIT 1
+               ) AS artwork_uri
+        FROM playlists
+        LEFT JOIN playlist_songs ON playlists.id = playlist_songs.playlist_id
+        LEFT JOIN songs ON playlist_songs.song_id = songs.id
+        GROUP BY playlists.id
+        ORDER BY playlists.updated_at_ms DESC, playlists.name COLLATE NOCASE ASC
+        """
+    )
+    fun observePlaylistSummaries(): Flow<List<PlaylistSummaryRow>>
 
     @Query(
         """

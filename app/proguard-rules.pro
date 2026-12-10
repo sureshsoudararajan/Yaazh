@@ -9,10 +9,11 @@
 -keepclassmembers class com.sureshsoudararajan.yaazh.core.model.** {
     *** Companion;
 }
--keepclassmembers class com.sureshsoudararajan.yaazh.data.lyrics.**$$serializer { *; }
--keepclassmembers class com.sureshsoudararajan.yaazh.data.lyrics.LrclibLyricsProvider$LrclibApiRecord {
+-keep,includedescriptorclasses class com.sureshsoudararajan.yaazh.data.lyrics.**$$serializer { *; }
+-keepclassmembers class com.sureshsoudararajan.yaazh.data.lyrics.** {
     *** Companion;
 }
+-keep class com.sureshsoudararajan.yaazh.data.lyrics.LrclibLyricsProvider$LrclibApiRecord { *; }
 
 # Room Database constructors & DAO implementations generated at compile time
 -keep class * extends androidx.room.RoomDatabase

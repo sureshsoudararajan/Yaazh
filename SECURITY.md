@@ -13,7 +13,8 @@ Yaazh is an open-source, offline-first local music player. Because users open un
 
 2. **Native Code & Container Parsing Hardening:**
    - Only explicitly vetted audio demuxers, parsers, and decoders are compiled into FFmpeg (`scripts/build_ffmpeg_android.sh`); all video codecs and unnecessary container formats are stripped.
-   - All native JNI libraries compile with `-O3` and 16 KB ELF page alignment (`-Wl,-z,max-page-size=16384`).
+   - Native FFmpeg JNI libraries compile with `-O3`, propagate read errors as `AVERROR(EIO)` rather than truncated streams, decode UTF-8 metadata safely into UTF-16 JNI strings, synchronize session teardown, and use 16 KB ELF page alignment (`-Wl,-z,max-page-size=16384`).
+   - File metadata editing in `MetadataRepositoryImpl` enforces a 150 MB read cap across both local files and `ContentResolver` URIs, restores backup bytes if `"wt"` stream writing fails, and explicitly rejects unsupported containers.
 
 3. **Path & URI Validation:**
    - [PathValidator.kt](core/common/src/main/kotlin/com/sureshsoudararajan/yaazh/core/common/PathValidator.kt) guards file operations, M3U/M3U8 playlist imports, sidecar lyric resolution, and metadata writes against path traversal and malformed URI schemes.
@@ -31,7 +32,7 @@ Yaazh is an open-source, offline-first local music player. Because users open un
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.0.x` | Yes | Current release (`v1.0.1`) on `main` with active maintenance |
+| `1.0.x` | Yes | Current release (`v1.0.2`) on `main` with active maintenance |
 
 ---
 

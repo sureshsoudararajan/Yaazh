@@ -64,6 +64,7 @@ interface LibraryRepository {
     fun observeSongCount(): Flow<Int>
 
     suspend fun getSongById(songId: Long): Song?
+    suspend fun restoreLastPlayback()
     suspend fun scanLibrary(forceRebuild: Boolean = false)
     suspend fun toggleFavorite(songId: Long)
     suspend fun setFavorite(songIds: List<Long>, favorite: Boolean)

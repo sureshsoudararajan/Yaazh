@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.0.2] - 2026-12-10
+
+Major stability, playback reliability, battery optimization, non-destructive metadata/database handling, settings wiring, and release hardening update for **Yaazh**.
+
+### Fixed
+- **Playback Hang & MediaSession Lifecycle (`YaazhMediaSessionService`, `PlaybackController`):**
+  - Removed the redundant `onStartCommand()` override in `YaazhMediaSessionService` that triggered an infinite `startForegroundService()` / `NotificationProvider` update loop during playback.
+  - Added `onServiceCreated()` / `onServiceDestroyed()` lifecycle synchronization and `ContextCompat.startForegroundService()` fallback in `PlaybackController`.
+  - Windowed active ExoPlayer `MediaItem` slices (`±50` tracks around the playing index with lazy edge prefetch/trimming and background-thread shuffle reordering), cancelled superseded `playSongs()` jobs, and served `MediaLibrarySession.onGetChildren()` pages via `PlaybackController.getQueueChildrenPage()`.
+  - Propagated `updateSongInQueue()` edits to active `ExoPlayer` items via `replaceMediaItem()`, reset crossfade gain reliably on seeks and disabled crossfade, forced strictly negative synthetic IDs in `playExternalUri()` to prevent `SQLiteConstraintException` foreign-key crashes, and guarded `recordPlayback()` / `addListeningTime()` when tracks are missing.
+- **Native FFmpeg & Audio Effects (`YaazhFfmpegMediaSource`, `AudioEffectsController`):**
+  - Offloaded FFmpeg PCM decoding and seeking onto `Dispatchers.IO` using a bounded chunk queue (`16 KB × 24`) and synchronized native session cleanup via `nativeSessionLock`.
+  - Propagated `DataSource` read errors as `AVERROR(EIO)` instead of `AVERROR_EOF`, and converted 4-byte UTF-8 metadata tags cleanly via UTF-16 JNI strings.
+  - Queried `AudioEffect.queryEffects()` and lazily attached/released `Equalizer`, `BassBoost`, `Virtualizer`, and `LoudnessEnhancer` only when enabled, with synchronous cleanup on `PlaybackController.release()` and persisted restore across app restarts.
+- **Settings Wiring & Battery Optimization:**
+  - Wired `gaplessPlayback` (`pauseAtEndOfMediaItems`), smooth `fadeInOutOnPause` volume ramps, `headsetBehavior` (`setHandleAudioBecomingNoisy` + `AudioDeviceCallback` ignoring already-connected headsets), `rememberLastPosition` / `resumeOnStartup` queue restoration, lifecycle-gated accelerometer `shakeToSkipEnabled`, and `blurEffectsEnabled` frosted artwork backdrops (`Modifier.blur` on Android 12+ / downscaled ambient glow pre-31).
+  - Gated Now Playing artwork and progress animations on `Lifecycle.State.RESUMED` and non-obscured sheet visibility, and throttled frame loops to ~33 ms (`~30 fps`).
+- **Scanner, Room Database, Search & Tag Editing:**
+  - Verified MediaStore `albumart` URIs via `BitmapFactory.Options(inJustDecodeBounds = true)` with Coil error placeholder fallback in `YaazhArtwork`, and updated cached embedded artwork atomically.
+  - Replaced destructive `OnConflictStrategy.REPLACE` with `OnConflictStrategy.IGNORE` + `@Update` in `SongDao` and updated `scanLibrary(forceRebuild = true)` in-place so playlists, lyrics, favorites, ratings, stats, and history are preserved across rescans; chunked `deleteByIds()` batches at 500 IDs.
+  - Replaced N+1 per-playlist DAO queries with reactive `observePlaylistSummaries()` (`LEFT JOIN`), normalized SAF/local folder matching (`ESCAPE '!'`), moved `observePlaybackStats()` and `SearchViewModel` filtering/sorting to `Dispatchers.Default`, seeded built-in EQ presets synchronously in `YaazhDatabase.onCreate()`, and ordered `MIGRATION_2_3` `song_stats` FK creation after `songs_new` rename.
+  - Enforced the 150 MB tag-editor size limit for `ContentResolver` reads, restored backup audio bytes on failed `"wt"` stream writes, preserved unedited ID3v2/Vorbis frames & MIME types (including ID3v2.4 footer offsets), and failed explicitly for unsupported audio containers or storage permission denials.
+- **UI, Widgets & Release Packaging:**
+  - Capped `RemoteViews` shape bitmap pixel budgets (`48,000 px`), recycled shared artwork thumbnails after binder dispatch, and executed widget playback commands on `Dispatchers.Main` awaiting updated playback state.
+  - Preserved dialog, sheet, selection, and editor form state across configuration changes using Bundle-safe `rememberSaveable`, guarded startup intents with `savedInstanceState == null`, removed duplicate `MetadataEditorDialog` in `NowPlayingScreen`, wired Library playlist click navigation, used composite Lazy keys (`"${it.id}_${it.name}"`) for albums/artists, and wrapped QR code generation in `runCatching`.
+  - Updated `baseline-prof.txt` (`YaazhMediaSessionService`), enabled `resValues = true` in `app/build.gradle.kts` for variant-safe `shortcuts.xml` `targetPackage`, and hardened ProGuard keep rules for LRCLIB Kotlinx serializers.
+
+---
+
 ## [1.0.1] - 2026-12-03
 
 Stability, performance, contrast, widget, and release packaging release for **Yaazh**.

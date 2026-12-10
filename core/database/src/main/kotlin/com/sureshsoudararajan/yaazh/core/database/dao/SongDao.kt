@@ -95,16 +95,25 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE LOWER(genre) = LOWER(:genre) ORDER BY title COLLATE NOCASE ASC")
     fun observeSongsByGenre(genre: String): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM songs WHERE file_path LIKE :folderPrefix || '%' ORDER BY title COLLATE NOCASE ASC")
-    fun observeSongsByFolderPrefix(folderPrefix: String): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE file_path LIKE :escapedFolderPrefix || '/%' ESCAPE '!'
+          AND file_path NOT LIKE :escapedFolderPrefix || '/%/%' ESCAPE '!'
+        ORDER BY title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsByFolderPrefix(escapedFolderPrefix: String): Flow<List<SongEntity>>
 
     @Query(
         """
-        SELECT album_id, album, COALESCE(NULLIF(album_artist, ''), artist) AS artist, artist_id,
+        SELECT album_id, MAX(album) AS album,
+               COALESCE(NULLIF(MAX(album_artist), ''), MAX(artist)) AS artist,
+               MAX(artist_id) AS artist_id,
                MAX(year) AS year, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms,
                MAX(artwork_uri) AS artwork_uri
         FROM songs
-        GROUP BY album_id, album
+        GROUP BY album_id, album COLLATE NOCASE
         ORDER BY album COLLATE NOCASE ASC
         """
     )
@@ -112,12 +121,14 @@ interface SongDao {
 
     @Query(
         """
-        SELECT album_id, album, COALESCE(NULLIF(album_artist, ''), artist) AS artist, artist_id,
+        SELECT album_id, MAX(album) AS album,
+               COALESCE(NULLIF(MAX(album_artist), ''), MAX(artist)) AS artist,
+               MAX(artist_id) AS artist_id,
                MAX(year) AS year, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms,
                MAX(artwork_uri) AS artwork_uri
         FROM songs
         WHERE artist_id = :artistId
-        GROUP BY album_id, album
+        GROUP BY album_id, album COLLATE NOCASE
         ORDER BY year DESC, album COLLATE NOCASE ASC
         """
     )
@@ -125,10 +136,10 @@ interface SongDao {
 
     @Query(
         """
-        SELECT artist_id, artist, COUNT(DISTINCT album_id) AS album_count,
+        SELECT artist_id, MAX(artist) AS artist, COUNT(DISTINCT album_id) AS album_count,
                COUNT(*) AS song_count, MAX(artwork_uri) AS artwork_uri
         FROM songs
-        GROUP BY artist_id, artist
+        GROUP BY artist_id, artist COLLATE NOCASE
         ORDER BY artist COLLATE NOCASE ASC
         """
     )
@@ -136,10 +147,10 @@ interface SongDao {
 
     @Query(
         """
-        SELECT genre, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms
+        SELECT MAX(genre) AS genre, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms
         FROM songs
         WHERE genre != ''
-        GROUP BY genre
+        GROUP BY genre COLLATE NOCASE
         ORDER BY genre COLLATE NOCASE ASC
         """
     )
@@ -182,11 +193,55 @@ interface SongDao {
     @Query("SELECT * FROM songs")
     suspend fun getAllSnapshot(): List<SongEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(songs: List<SongEntity>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(songs: List<SongEntity>): List<Long>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(song: SongEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(song: SongEntity): Long
+
+    /**
+     * Inserts or updates [songs] without `OnConflictStrategy.REPLACE`, because SQLite `REPLACE`
+     * executes a delete before insert and cascades away playlists, lyrics, stats, and history.
+     */
+    @Transaction
+    suspend fun upsertAll(songs: List<SongEntity>) {
+        if (songs.isEmpty()) return
+        val rowIds = insertAllIgnore(songs)
+        val toUpdate = ArrayList<SongEntity>()
+        songs.forEachIndexed { index, song ->
+            if (rowIds.getOrNull(index) == -1L) {
+                val resolved = when {
+                    song.id > 0L && getById(song.id) != null -> song
+                    else -> getByContentUri(song.contentUri)?.let { existing ->
+                        song.copy(id = existing.id)
+                    }
+                }
+                if (resolved != null) {
+                    toUpdate.add(resolved)
+                }
+            }
+        }
+        if (toUpdate.isNotEmpty()) {
+            updateAll(toUpdate)
+        }
+    }
+
+    /**
+     * Inserts or updates a single [song] in place without triggering `ON DELETE CASCADE`.
+     */
+    @Transaction
+    suspend fun upsert(song: SongEntity): Long {
+        val insertedId = insertIgnore(song)
+        if (insertedId != -1L) return insertedId
+        val resolved = when {
+            song.id > 0L && getById(song.id) != null -> song
+            else -> getByContentUri(song.contentUri)?.let { existing ->
+                song.copy(id = existing.id)
+            }
+        } ?: return -1L
+        update(resolved)
+        return resolved.id
+    }
 
     @Update
     suspend fun update(song: SongEntity)

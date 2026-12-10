@@ -120,17 +120,17 @@ class LibraryRepositoryImpl @Inject constructor(
     override fun observeFolders(): Flow<List<FolderItem>> =
         songDao.observeAllByTitleAsc().map { entities ->
             entities.groupBy { entity ->
-                val p = entity.filePath
-                if (p.startsWith("/")) {
-                    p.substringBeforeLast('/', "/")
-                } else {
-                    entity.contentUri.substringBeforeLast('/')
-                }
+                extractFolderKey(entity)
             }.map { (folderPath, items) ->
                 val isSaf = !folderPath.startsWith("/")
+                val displayName = if (isSaf) {
+                    folderPath.substringAfterLast('/').substringAfterLast(':').ifBlank { folderPath }
+                } else {
+                    folderPath.substringAfterLast('/').ifBlank { "/" }
+                }
                 FolderItem(
                     path = folderPath,
-                    displayName = folderPath.substringAfterLast('/').ifBlank { folderPath },
+                    displayName = displayName,
                     songCount = items.size,
                     totalSizeBytes = items.sumOf { it.fileSizeBytes },
                     isSafUri = isSaf,
@@ -169,7 +169,35 @@ class LibraryRepositoryImpl @Inject constructor(
         songDao.observeSongsByGenre(genre).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeSongsByFolder(folderPath: String): Flow<List<Song>> =
-        songDao.observeSongsByFolderPrefix(folderPath).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
+        if (folderPath.startsWith("/")) {
+            val normalized = if (folderPath == "/") "" else folderPath.trimEnd('/')
+            val escaped = escapeSqlLike(normalized)
+            songDao.observeSongsByFolderPrefix(escaped)
+                .map { list -> list.map { it.toDomain() } }
+                .flowOn(dispatchers.default)
+        } else {
+            songDao.observeAllByTitleAsc()
+                .map { entities ->
+                    entities.filter { !it.filePath.startsWith("/") && extractFolderKey(it) == folderPath }
+                        .map { it.toDomain() }
+                }
+                .flowOn(dispatchers.default)
+        }
+
+    private fun extractFolderKey(entity: SongEntity): String {
+        val p = entity.filePath
+        if (p.startsWith("/")) {
+            return p.substringBeforeLast('/', "/").ifBlank { "/" }
+        }
+        val decodedUri = Uri.decode(entity.contentUri)
+        return decodedUri.substringBeforeLast('/', decodedUri)
+    }
+
+    private fun escapeSqlLike(value: String): String =
+        value
+            .replace("!", "!!")
+            .replace("%", "!%")
+            .replace("_", "!_")
 
     override fun observeScanProgress(): Flow<ScanProgress> = _scanProgress.asStateFlow()
 
@@ -210,7 +238,7 @@ class LibraryRepositoryImpl @Inject constructor(
             topAlbums = topAlbums,
             topSongs = topSongs,
         )
-    }
+    }.flowOn(dispatchers.default)
 
     override fun observeSongById(songId: Long): Flow<Song?> =
         songDao.observeById(songId).map { it?.toDomain() }.flowOn(dispatchers.default)
@@ -226,6 +254,29 @@ class LibraryRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun restoreLastPlayback() = withContext(dispatchers.io) {
+        val prefs = preferencesDataSource.playbackPreferences.first()
+        if (!prefs.rememberLastPosition && !prefs.resumeOnStartup) return@withContext
+        if (playbackController.playbackState.value.queue.isNotEmpty()) return@withContext
+        val (savedSongId, savedPosMs) = preferencesDataSource.getLastPlaybackPosition()
+        if (savedSongId <= 0L) return@withContext
+        val songs = songDao.observeAllByTitleAsc().first().map { it.toDomain() }
+        val startIdx = songs.indexOfFirst { it.id == savedSongId }
+        if (startIdx < 0) return@withContext
+        val clampedPos = if (prefs.rememberLastPosition) {
+            val maxDur = songs[startIdx].durationMs
+            if (maxDur > 0L) savedPosMs.coerceIn(0L, maxDur) else savedPosMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        playbackController.restoreSessionQueue(
+            songs = songs,
+            startIndex = startIdx,
+            positionMs = clampedPos,
+            autoPlay = prefs.resumeOnStartup,
+        )
+    }
+
     override suspend fun scanLibrary(forceRebuild: Boolean) = withContext(dispatchers.io) {
         if (_scanProgress.value.isScanning) return@withContext
         _scanProgress.value = ScanProgress(isScanning = true)
@@ -233,11 +284,9 @@ class LibraryRepositoryImpl @Inject constructor(
         runCatching {
             val excluded = preferencesDataSource.excludedFolders.first()
             val safUris = preferencesDataSource.safTreeUris.first()
-            val existingByUri = if (forceRebuild) {
-                emptyMap()
-            } else {
-                songDao.getAllSnapshot().associateBy { it.contentUri }
-            }
+            // Always snapshot existing rows so even forceRebuild updates in-place instead of
+            // clearing the table and cascading-deleting playlists, lyrics, stats, and history.
+            val existingByUri = songDao.getAllSnapshot().associateBy { it.contentUri }
 
             val mediaCandidates = scanner.queryMediaStoreCandidates(excluded)
             val safCandidates = scanner.querySafCandidates(safUris, excluded)
@@ -246,9 +295,6 @@ class LibraryRepositoryImpl @Inject constructor(
             val total = combined.size
             val pendingInserts = mutableListOf<SongEntity>()
             val pendingUpdates = mutableListOf<SongEntity>()
-            if (forceRebuild) {
-                songDao.clearAll()
-            }
 
             combined.forEachIndexed { idx, candidate ->
                 val existing = existingByUri[candidate.contentUri]
@@ -259,11 +305,22 @@ class LibraryRepositoryImpl @Inject constructor(
 
                 if (!unchanged) {
                     val enriched = scanner.enrichCandidate(candidate, existing)
-                    if (existing != null && !forceRebuild) {
+                    if (existing != null) {
                         pendingUpdates += enriched
                     } else {
                         pendingInserts += enriched
                     }
+                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
+                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                        pendingInserts.clear()
+                        pendingUpdates.clear()
+                    }
+                } else if (existing != null &&
+                    existing.artworkUri?.startsWith("content://media/external/audio/albumart/") == true &&
+                    existing.artworkUri != candidate.artworkUri
+                ) {
+                    // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
+                    pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
                     if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
                         songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
                         pendingInserts.clear()
@@ -286,38 +343,28 @@ class LibraryRepositoryImpl @Inject constructor(
                 pendingUpdates.clear()
             }
 
-            if (!forceRebuild) {
-                val removed = if (combined.isEmpty()) {
-                    // Guard against wiping the library when MediaStore/SAF returns empty
-                    // (e.g., revoked audio permission or temporarily unmounted storage).
-                    0
+            val removed = if (combined.isEmpty()) {
+                // Guard against wiping the library when MediaStore/SAF returns empty
+                // (e.g., revoked audio permission or temporarily unmounted storage).
+                0
+            } else {
+                val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
+                val missingIds = existingByUri.values
+                    .filter { it.contentUri !in validSet }
+                    .map { it.id }
+                if (missingIds.isNotEmpty()) {
+                    missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
                 } else {
-                    val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
-                    val missingIds = existingByUri.values
-                        .filter { it.contentUri !in validSet }
-                        .map { it.id }
-                    if (missingIds.isNotEmpty()) {
-                        missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
-                    } else {
-                        0
-                    }
+                    0
                 }
-                val duplicates = findDuplicates().size
-                _scanProgress.value = ScanProgress(
-                    isScanning = false,
-                    scannedCount = total,
-                    totalCount = total,
-                    duplicatesFound = duplicates,
-                    missingRemoved = removed,
-                )
-                return@withContext
             }
-
+            val duplicates = findDuplicates().size
             _scanProgress.value = ScanProgress(
                 isScanning = false,
                 scannedCount = total,
                 totalCount = total,
-                duplicatesFound = findDuplicates().size,
+                duplicatesFound = duplicates,
+                missingRemoved = removed,
             )
         }.onFailure { err ->
             _scanProgress.value = ScanProgress(
@@ -347,6 +394,7 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun recordPlayback(songId: Long, listenedMs: Long) = withContext(dispatchers.io) {
+        if (songId <= 0L || songDao.getById(songId) == null) return@withContext
         val now = System.currentTimeMillis()
         songStatsDao.incrementPlayCount(songId, now)
         historyMutex.withLock {
@@ -363,7 +411,7 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun addListeningTime(songId: Long, deltaMs: Long) = withContext(dispatchers.io) {
-        if (songId <= 0L || deltaMs <= 0L) return@withContext
+        if (songId <= 0L || deltaMs <= 0L || songDao.getById(songId) == null) return@withContext
         historyMutex.withLock {
             if (lastHistoryRowId > 0L && lastHistorySongId == songId) {
                 playbackHistoryDao.addListeningTime(lastHistoryRowId, deltaMs)
@@ -515,7 +563,9 @@ class LibraryRepositoryImpl @Inject constructor(
         }
 
         if (successfullyRemovedIds.isNotEmpty()) {
-            songDao.deleteByIds(successfullyRemovedIds)
+            successfullyRemovedIds.chunked(500).forEach { chunk ->
+                songDao.deleteByIds(chunk)
+            }
         }
 
         if (pendingMediaStoreUris.isNotEmpty()) {

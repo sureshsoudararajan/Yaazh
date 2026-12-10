@@ -83,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,6 +101,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.common.Formatters
 import com.sureshsoudararajan.yaazh.core.model.LibraryCategory
 import com.sureshsoudararajan.yaazh.core.model.ListDensity
+import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.model.SortOrder
 import com.sureshsoudararajan.yaazh.core.ui.components.EmptyStateCard
@@ -111,6 +113,7 @@ import com.sureshsoudararajan.yaazh.core.ui.theme.LocalAppearancePreferences
 fun LibraryRoute(
     modifier: Modifier = Modifier,
     onOpenMetadataEditor: (Song) -> Unit = {},
+    onOpenPlaylist: (Playlist) -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -172,19 +175,19 @@ fun LibraryRoute(
         }
     }
 
-    var activeDeleteSongIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var activeDeleteSongIds by rememberSaveable { mutableStateOf(longArrayOf()) }
     val deleteConfirmationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
         val approved = result.resultCode == Activity.RESULT_OK
-        viewModel.onSystemDeleteConfirmed(activeDeleteSongIds, approved)
-        activeDeleteSongIds = emptyList()
+        viewModel.onSystemDeleteConfirmed(activeDeleteSongIds.toList(), approved)
+        activeDeleteSongIds = longArrayOf()
     }
 
     LaunchedEffect(state.pendingDeleteRequest) {
         val pending = state.pendingDeleteRequest ?: return@LaunchedEffect
         val sender = pending.intentSender as? IntentSender ?: return@LaunchedEffect
-        activeDeleteSongIds = pending.songIds
+        activeDeleteSongIds = pending.songIds.toLongArray()
         deleteConfirmationLauncher.launch(IntentSenderRequest.Builder(sender).build())
     }
 
@@ -197,13 +200,24 @@ fun LibraryRoute(
 
     val hidden = appearance.hiddenLibraryCategories
     val visibleCategories = LibraryCategory.entries.filterNot { it in hidden }
-    var showSortMenu by remember { mutableStateOf(false) }
-    var showToolsMenu by remember { mutableStateOf(false) }
-    var songDetailsTarget by remember { mutableStateOf<Song?>(null) }
-    var renameTarget by remember { mutableStateOf<Song?>(null) }
-    var renameInput by remember { mutableStateOf("") }
-    var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var showDuplicatesDialog by remember { mutableStateOf(false) }
+    var showSortMenu by rememberSaveable { mutableStateOf(false) }
+    var showToolsMenu by rememberSaveable { mutableStateOf(false) }
+    var songDetailsTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var renameTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var renameInput by rememberSaveable { mutableStateOf("") }
+    var pendingDeleteSongIds by rememberSaveable { mutableStateOf(longArrayOf()) }
+    var showDuplicatesDialog by rememberSaveable { mutableStateOf(false) }
+
+    val songDetailsTarget = remember(songDetailsTargetId, state.songs, state.drillDownSongs) {
+        songDetailsTargetId?.let { id ->
+            state.drillDownSongs.firstOrNull { it.id == id } ?: state.songs.firstOrNull { it.id == id }
+        }
+    }
+    val renameTarget = remember(renameTargetId, state.songs, state.drillDownSongs) {
+        renameTargetId?.let { id ->
+            state.drillDownSongs.firstOrNull { it.id == id } ?: state.songs.firstOrNull { it.id == id }
+        }
+    }
 
     val inSelectionMode = state.selectedSongIds.isNotEmpty()
 
@@ -235,8 +249,10 @@ fun LibraryRoute(
                         }
                         IconButton(
                             onClick = {
-                                pendingDeleteSongs = (if (state.drillDown is LibraryDrillDown.None) state.songs else state.drillDownSongs)
+                                pendingDeleteSongIds = (if (state.drillDown is LibraryDrillDown.None) state.songs else state.drillDownSongs)
                                     .filter { it.id in state.selectedSongIds }
+                                    .map { it.id }
+                                    .toLongArray()
                             },
                         ) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Delete selected")
@@ -433,13 +449,13 @@ fun LibraryRoute(
                         onToggleFavorite = viewModel::toggleFavorite,
                         onPlayNext = { viewModel.playNext(listOf(it)) },
                         onAddToQueue = { viewModel.addToQueue(listOf(it)) },
-                        onShowDetails = { songDetailsTarget = it },
+                        onShowDetails = { songDetailsTargetId = it.id },
                         onEditMetadata = onOpenMetadataEditor,
                         onRename = { song ->
-                            renameTarget = song
+                            renameTargetId = song.id
                             renameInput = song.fileName.ifBlank { song.title }
                         },
-                        onDelete = { pendingDeleteSongs = listOf(it) },
+                        onDelete = { pendingDeleteSongIds = longArrayOf(it.id) },
                         onShare = { song ->
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = song.mimeType.ifBlank { "audio/*" }
@@ -466,7 +482,7 @@ fun LibraryRoute(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    items(state.drillDownAlbums, key = { it.id }) { album ->
+                                    items(state.drillDownAlbums, key = { "${it.id}_${it.name}" }) { album ->
                                         Column(
                                             modifier = Modifier
                                                 .width(120.dp)
@@ -502,13 +518,13 @@ fun LibraryRoute(
                                 onToggleFavorite = { viewModel.toggleFavorite(song.id) },
                                 onPlayNext = { viewModel.playNext(listOf(song)) },
                                 onAddToQueue = { viewModel.addToQueue(listOf(song)) },
-                                onShowDetails = { songDetailsTarget = song },
+                                onShowDetails = { songDetailsTargetId = song.id },
                                 onEditMetadata = { onOpenMetadataEditor(song) },
                                 onRename = {
-                                    renameTarget = song
+                                    renameTargetId = song.id
                                     renameInput = song.fileName.ifBlank { song.title }
                                 },
-                                onDelete = { pendingDeleteSongs = listOf(song) },
+                                onDelete = { pendingDeleteSongIds = longArrayOf(song.id) },
                                 onShare = {
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = song.mimeType.ifBlank { "audio/*" }
@@ -539,7 +555,7 @@ fun LibraryRoute(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(state.albums, key = { it.id }) { album ->
+                                items(state.albums, key = { "${it.id}_${it.name}" }) { album ->
                                     Card(
                                         modifier = Modifier.clickable {
                                             viewModel.openDrillDown(LibraryDrillDown.AlbumSongs(album))
@@ -566,7 +582,7 @@ fun LibraryRoute(
                             )
                         } else {
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                                items(state.artists, key = { it.id }) { artist ->
+                                items(state.artists, key = { "${it.id}_${it.name}" }) { artist ->
                                     ListItem(
                                         headlineContent = { Text(artist.name) },
                                         supportingContent = { Text("${artist.albumCount} albums • ${artist.songCount} songs") },
@@ -641,6 +657,7 @@ fun LibraryRoute(
                                     headlineContent = { Text(pl.name) },
                                     supportingContent = { Text("${pl.songCount} songs") },
                                     leadingContent = { YaazhArtwork(pl.artworkUri, pl.name, size = 48.dp) },
+                                    modifier = Modifier.clickable { onOpenPlaylist(pl) },
                                 )
                             }
                         }
@@ -668,13 +685,13 @@ fun LibraryRoute(
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onPlayNext = { viewModel.playNext(listOf(it)) },
                                 onAddToQueue = { viewModel.addToQueue(listOf(it)) },
-                                onShowDetails = { songDetailsTarget = it },
+                                onShowDetails = { songDetailsTargetId = it.id },
                                 onEditMetadata = onOpenMetadataEditor,
                                 onRename = { song ->
-                                    renameTarget = song
+                                    renameTargetId = song.id
                                     renameInput = song.fileName.ifBlank { song.title }
                                 },
-                                onDelete = { pendingDeleteSongs = listOf(it) },
+                                onDelete = { pendingDeleteSongIds = longArrayOf(it.id) },
                                 onShare = { song ->
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = song.mimeType.ifBlank { "audio/*" }
@@ -693,7 +710,7 @@ fun LibraryRoute(
 
     renameTarget?.let { song ->
         AlertDialog(
-            onDismissRequest = { renameTarget = null },
+            onDismissRequest = { renameTargetId = null },
             title = { Text("Rename Audio File") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -715,21 +732,21 @@ fun LibraryRoute(
                 TextButton(
                     onClick = {
                         viewModel.renameSong(song.id, renameInput)
-                        renameTarget = null
+                        renameTargetId = null
                     },
                 ) {
                     Text("Rename")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+                TextButton(onClick = { renameTargetId = null }) { Text("Cancel") }
             },
         )
     }
 
     songDetailsTarget?.let { song ->
         AlertDialog(
-            onDismissRequest = { songDetailsTarget = null },
+            onDismissRequest = { songDetailsTargetId = null },
             title = { Text(song.title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -749,28 +766,28 @@ fun LibraryRoute(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { songDetailsTarget = null }) { Text("Close") }
+                TextButton(onClick = { songDetailsTargetId = null }) { Text("Close") }
             },
         )
     }
 
-    if (pendingDeleteSongs.isNotEmpty()) {
+    if (pendingDeleteSongIds.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { pendingDeleteSongs = emptyList() },
-            title = { Text("Delete ${pendingDeleteSongs.size} audio file(s)?") },
+            onDismissRequest = { pendingDeleteSongIds = longArrayOf() },
+            title = { Text("Delete ${pendingDeleteSongIds.size} audio file(s)?") },
             text = { Text("This permanently removes the selected local audio file(s) where storage permissions permit.") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteSongs(pendingDeleteSongs.map { it.id })
-                        pendingDeleteSongs = emptyList()
+                        viewModel.deleteSongs(pendingDeleteSongIds.toList())
+                        pendingDeleteSongIds = longArrayOf()
                     },
                 ) {
                     Text("Delete")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteSongs = emptyList() }) { Text("Cancel") }
+                TextButton(onClick = { pendingDeleteSongIds = longArrayOf() }) { Text("Cancel") }
             },
         )
     }

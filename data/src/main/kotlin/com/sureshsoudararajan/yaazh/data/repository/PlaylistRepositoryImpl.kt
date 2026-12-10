@@ -21,7 +21,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -42,59 +43,73 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observePlaylists(): Flow<List<Playlist>> =
-        combine(
-            playlistDao.observePlaylists(),
-            songDao.observeAllByTitleAsc(),
-        ) { entities, allSongs ->
-            val parsedSmartRules = entities.associate { entity ->
-                val rule = if (entity.isSmart) {
-                    entity.smartRuleJson?.let {
-                        runCatching { json.decodeFromString<SmartPlaylistRule>(it) }.getOrNull()
+        playlistDao.observePlaylistSummaries()
+            .flatMapLatest { summaries ->
+                val parsedSmartRules = summaries.associate { row ->
+                    val entity = row.playlist
+                    val rule = if (entity.isSmart) {
+                        entity.smartRuleJson?.let {
+                            runCatching { json.decodeFromString<SmartPlaylistRule>(it) }.getOrNull()
+                        }
+                    } else {
+                        null
                     }
-                } else {
-                    null
+                    entity.id to rule
                 }
-                entity.id to rule
-            }
-            val needsStats = parsedSmartRules.values.any { rule ->
-                rule != null && rule.type in PLAY_STATS_SMART_TYPES
-            }
-            val statsBySongId = if (needsStats) {
-                songStatsDao.getAllSnapshot().associateBy { it.songId }
-            } else {
-                emptyMap()
-            }
-            val domainSongs = allSongs.map { song ->
-                val stats = statsBySongId[song.id]
-                song.toDomain(
-                    playCount = stats?.playCount ?: 0,
-                    lastPlayedMs = stats?.lastPlayedMs ?: 0L,
-                )
-            }
-            entities.map { entity ->
-                val rule = parsedSmartRules[entity.id]
-                val base = entity.toDomain()
-                if (base.isSmart && rule != null) {
-                    val matched = evaluateSmartRule(rule, domainSongs)
-                    base.copy(
-                        songCount = matched.size,
-                        totalDurationMs = matched.sumOf { it.durationMs },
-                        artworkUri = matched.firstOrNull { it.artworkUri != null }?.artworkUri,
+                val hasSmart = parsedSmartRules.values.any { it != null }
+                if (!hasSmart) {
+                    flowOf(
+                        summaries.map { row ->
+                            row.playlist.toDomain().copy(
+                                songCount = row.songCount,
+                                totalDurationMs = row.totalDurationMs,
+                                artworkUri = row.artworkUri,
+                            )
+                        },
                     )
                 } else {
-                    base.copy(
-                        songCount = playlistDao.getSongCount(entity.id),
-                        totalDurationMs = playlistDao.getTotalDurationMs(entity.id),
-                        artworkUri = playlistDao.getFirstArtworkUri(entity.id),
-                    )
+                    val needsStats = parsedSmartRules.values.any { rule ->
+                        rule != null && rule.type in PLAY_STATS_SMART_TYPES
+                    }
+                    val statsFlow = if (needsStats) songStatsDao.observeAll() else flowOf(emptyList())
+                    combine(songDao.observeAllByTitleAsc(), statsFlow) { allSongs, statsList ->
+                        val statsBySongId = statsList.associateBy { it.songId }
+                        val domainSongs = allSongs.map { song ->
+                            val stats = statsBySongId[song.id]
+                            song.toDomain(
+                                playCount = stats?.playCount ?: 0,
+                                lastPlayedMs = stats?.lastPlayedMs ?: 0L,
+                            )
+                        }
+                        summaries.map { row ->
+                            val entity = row.playlist
+                            val rule = parsedSmartRules[entity.id]
+                            val base = entity.toDomain()
+                            if (base.isSmart && rule != null) {
+                                val matched = evaluateSmartRule(rule, domainSongs)
+                                base.copy(
+                                    songCount = matched.size,
+                                    totalDurationMs = matched.sumOf { it.durationMs },
+                                    artworkUri = matched.firstOrNull { it.artworkUri != null }?.artworkUri,
+                                )
+                            } else {
+                                base.copy(
+                                    songCount = row.songCount,
+                                    totalDurationMs = row.totalDurationMs,
+                                    artworkUri = row.artworkUri,
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        }
+            .flowOn(dispatchers.default)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observePlaylistSongs(playlistId: Long): Flow<List<Song>> =
-        flow { emit(playlistDao.getPlaylistById(playlistId)) }
+        playlistDao.observePlaylistById(playlistId)
             .flatMapLatest { entity ->
                 val rule = entity?.smartRuleJson?.let {
                     runCatching { json.decodeFromString<SmartPlaylistRule>(it) }.getOrNull()
@@ -124,6 +139,7 @@ class PlaylistRepositoryImpl @Inject constructor(
                     playlistDao.observePlaylistSongs(playlistId).map { list -> list.map { it.toDomain() } }
                 }
             }
+            .flowOn(dispatchers.default)
 
     override suspend fun createPlaylist(name: String, songIds: List<Long>): AppResult<Long> =
         withContext(dispatchers.io) {

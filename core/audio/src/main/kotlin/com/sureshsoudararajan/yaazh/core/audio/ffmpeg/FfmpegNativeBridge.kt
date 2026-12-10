@@ -78,10 +78,10 @@ class FfmpegStreamBridge(
 
     @Keep
     fun readBytes(outBuffer: ByteArray, length: Int): Int {
-        if (!ensureOpen()) return -1
+        if (!ensureOpen()) return -2
         val toRead = length.coerceIn(0, outBuffer.size)
         if (toRead == 0) return 0
-        return runCatching {
+        return try {
             val read = dataSource.read(outBuffer, 0, toRead)
             if (read > 0) {
                 position += read
@@ -89,7 +89,9 @@ class FfmpegStreamBridge(
             } else {
                 -1
             }
-        }.getOrDefault(-1)
+        } catch (_: Throwable) {
+            -2
+        }
     }
 
     @Keep

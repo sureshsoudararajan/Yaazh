@@ -36,14 +36,25 @@ class EqualizerRepositoryImpl @Inject constructor(
 
     override suspend fun setEqualizerEnabled(enabled: Boolean) = withContext(dispatchers.io) {
         effectsController.setEqualizerEnabled(enabled)
+        preferencesDataSource.setEqualizerEnabled(enabled)
     }
 
     override suspend fun setBandLevel(bandIndex: Int, levelMb: Int) = withContext(dispatchers.io) {
         effectsController.setBandLevel(bandIndex, levelMb)
+        val snapshot = effectsController.state.value
+        preferencesDataSource.setEqualizerBands(
+            presetName = snapshot.activePresetName,
+            bandLevelsMb = snapshot.bands.map { it.levelMb },
+        )
     }
 
     override suspend fun applyPreset(preset: EqualizerPreset) = withContext(dispatchers.io) {
         effectsController.applyPreset(preset)
+        val snapshot = effectsController.state.value
+        preferencesDataSource.setEqualizerBands(
+            presetName = snapshot.activePresetName,
+            bandLevelsMb = snapshot.bands.map { it.levelMb },
+        )
     }
 
     override suspend fun saveCustomPreset(name: String, bandLevelsMb: List<Int>): AppResult<EqualizerPreset> =
@@ -74,15 +85,21 @@ class EqualizerRepositoryImpl @Inject constructor(
         }
 
     override suspend fun setBassBoost(enabled: Boolean, strength: Int) = withContext(dispatchers.io) {
-        effectsController.setBassBoost(enabled, strength)
+        val clamped = strength.coerceIn(0, 1000)
+        effectsController.setBassBoost(enabled, clamped)
+        preferencesDataSource.setBassBoost(enabled, clamped)
     }
 
     override suspend fun setVirtualizer(enabled: Boolean, strength: Int) = withContext(dispatchers.io) {
-        effectsController.setVirtualizer(enabled, strength)
+        val clamped = strength.coerceIn(0, 1000)
+        effectsController.setVirtualizer(enabled, clamped)
+        preferencesDataSource.setVirtualizer(enabled, clamped)
     }
 
     override suspend fun setLoudnessEnhancer(enabled: Boolean, gainMb: Int) = withContext(dispatchers.io) {
-        effectsController.setLoudnessEnhancer(enabled, gainMb)
+        val clamped = gainMb.coerceIn(0, 1500)
+        effectsController.setLoudnessEnhancer(enabled, clamped)
+        preferencesDataSource.setLoudnessEnhancer(enabled, clamped)
     }
 
     override suspend fun setBalance(balance: Float) = withContext(dispatchers.io) {

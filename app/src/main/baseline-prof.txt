@@ -9,7 +9,7 @@ HSPLcom/sureshsoudararajan/yaazh/feature/home/HomeScreenKt;->**(**)**
 HSPLcom/sureshsoudararajan/yaazh/feature/library/LibraryScreenKt;->**(**)**
 HSPLcom/sureshsoudararajan/yaazh/feature/search/SearchScreenKt;->**(**)**
 HSPLcom/sureshsoudararajan/yaazh/core/audio/PlaybackController;->**(**)**
-HSPLcom/sureshsoudararajan/yaazh/core/audio/PlaybackService;->**(**)**
+HSPLcom/sureshsoudararajan/yaazh/core/audio/YaazhMediaSessionService;->**(**)**
 HSPLcom/sureshsoudararajan/yaazh/core/audio/ffmpeg/FfmpegNativeBridge;->**(**)**
 HSPLcom/sureshsoudararajan/yaazh/data/repository/LibraryRepositoryImpl;->**(**)**
 HSPLcom/sureshsoudararajan/yaazh/data/repository/SearchRepositoryImpl;->**(**)**

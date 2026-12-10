@@ -1,0 +1,7 @@
+Yaazh v1.0.2:
+- Fix foreground notification loop causing hangs during playback
+- Async FFmpeg buffering, lazy AudioEffects, windowed queues & lower animation drain
+- Validate album art URIs with fallback, non-destructive rescans & backup rollback on tag writes
+- Preserve unedited ID3v2/Vorbis tags & art; guard external URI stats FK crashes
+- Wire gapless playback, headset behavior, startup resume, EQ persistence, blur & shake-to-skip
+- Fix widget bitmap limits, rotation state & R8 rules
