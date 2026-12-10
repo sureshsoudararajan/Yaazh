@@ -211,7 +211,7 @@ export RELEASE_KEY_PASSWORD="your-key-password"
 
 ## CI/CD & GitHub Actions Secrets
 
-- **Continuous Integration ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs on every push/PR to `main`. Validates the Gradle wrapper, sets up JDK 21 & Android SDK (`setup-android@v4`), installs NDK `27.3.13750724` + CMake `3.31.5`, caches Gradle & FFmpeg artifacts, executes all unit test suites and `lintDebug`, and builds `debug` + `releaseLike` APKs.
+- **Continuous Integration ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs on every push/PR to `main`. Validates the Gradle wrapper, sets up JDK 21 & Android SDK (`setup-android@v4`), installs NDK `27.3.13750724` + CMake `3.31.5`, caches Gradle & FFmpeg artifacts, executes all unit test suites and `lintDebug`, and builds the `debug` APK.
 - **Automated Signed Releases ([.github/workflows/release.yml](.github/workflows/release.yml)):** Triggered by `v*` tag pushes or manual `workflow_dispatch`. Validates secrets & semver tag format, runs tests + lint, builds signed per-ABI + universal release APKs (`-PenableAbiSplits=true`) and a single universal debug APK, verifies every release APK signature with `apksigner verify --print-certs`, packages `mapping.txt` and `SHA256SUMS.txt`, and publishes the GitHub Release.
 - **Required Repository Secrets (4):**
   - `RELEASE_KEYSTORE_BASE64`: Base64-encoded JKS/PKCS12 signing keystore (`base64 -w 0 yaazh-release.keystore`)
