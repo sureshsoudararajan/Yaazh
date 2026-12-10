@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -363,12 +364,28 @@ object YaazhWidgetUpdater {
                 val appCtx = context.applicationContext
                 val entry = EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
                 val controller = entry.playbackController()
-                when (action) {
-                    WidgetActions.ACTION_TOGGLE_PLAY -> controller.togglePlayPause()
-                    WidgetActions.ACTION_NEXT -> controller.skipToNext()
-                    WidgetActions.ACTION_PREVIOUS -> controller.skipToPrevious()
+                val beforeState = controller.playbackState.value
+                withContext(Dispatchers.Main) {
+                    when (action) {
+                        WidgetActions.ACTION_TOGGLE_PLAY -> controller.togglePlayPause()
+                        WidgetActions.ACTION_NEXT -> controller.skipToNext()
+                        WidgetActions.ACTION_PREVIOUS -> controller.skipToPrevious()
+                    }
                 }
-                val state = controller.playbackState.value
+                val isPlaybackCommand = action == WidgetActions.ACTION_TOGGLE_PLAY ||
+                    action == WidgetActions.ACTION_NEXT ||
+                    action == WidgetActions.ACTION_PREVIOUS
+                val state = if (isPlaybackCommand && beforeState.queue.isNotEmpty()) {
+                    withTimeoutOrNull(450L) {
+                        controller.playbackState.first {
+                            it.isPlaying != beforeState.isPlaying ||
+                                it.currentIndex != beforeState.currentIndex ||
+                                it.currentSong?.id != beforeState.currentSong?.id
+                        }
+                    } ?: controller.playbackState.value
+                } else {
+                    controller.playbackState.value
+                }
                 val appearance = entry.preferencesRepository().appearancePreferences.first()
                 updateAllNow(appCtx, state, appearance)
             } catch (t: Throwable) {
