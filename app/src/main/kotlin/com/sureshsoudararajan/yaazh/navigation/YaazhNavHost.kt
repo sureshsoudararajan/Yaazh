@@ -206,6 +206,10 @@ fun YaazhAppShell(
                     modifier = Modifier.padding(bottom = bottomChromeHeightDp),
                     viewModel = libraryViewModel,
                     onOpenMetadataEditor = { song -> playerViewModel.openMetadataEditor(song) },
+                    onOpenPlaylist = { playlist ->
+                        playlistViewModel.openPlaylist(playlist.id)
+                        navigateTopLevel(TopLevelDestination.PLAYLISTS)
+                    },
                 )
             }
             composable(YaazhRoutes.SEARCH) {

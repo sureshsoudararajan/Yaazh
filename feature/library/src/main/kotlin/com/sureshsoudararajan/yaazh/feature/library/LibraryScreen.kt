@@ -101,6 +101,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.common.Formatters
 import com.sureshsoudararajan.yaazh.core.model.LibraryCategory
 import com.sureshsoudararajan.yaazh.core.model.ListDensity
+import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.model.SortOrder
 import com.sureshsoudararajan.yaazh.core.ui.components.EmptyStateCard
@@ -112,6 +113,7 @@ import com.sureshsoudararajan.yaazh.core.ui.theme.LocalAppearancePreferences
 fun LibraryRoute(
     modifier: Modifier = Modifier,
     onOpenMetadataEditor: (Song) -> Unit = {},
+    onOpenPlaylist: (Playlist) -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -655,6 +657,7 @@ fun LibraryRoute(
                                     headlineContent = { Text(pl.name) },
                                     supportingContent = { Text("${pl.songCount} songs") },
                                     leadingContent = { YaazhArtwork(pl.artworkUri, pl.name, size = 48.dp) },
+                                    modifier = Modifier.clickable { onOpenPlaylist(pl) },
                                 )
                             }
                         }
