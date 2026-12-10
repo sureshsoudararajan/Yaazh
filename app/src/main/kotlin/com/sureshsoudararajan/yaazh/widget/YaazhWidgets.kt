@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 object WidgetActions {
     const val ACTION_REFRESH = "com.sureshsoudararajan.yaazh.ACTION_REFRESH_WIDGETS"
@@ -170,14 +171,24 @@ private fun scaleAlpha(argb: Int, scale: Float): Int {
     return Color.argb(a, Color.red(argb), Color.green(argb), Color.blue(argb))
 }
 
+private const val MAX_SHAPE_PIXELS = 48_000L
+
 private fun renderRoundedRectBitmap(
     widthPx: Int,
     heightPx: Int,
     colorArgb: Int,
     cornerRadiusPx: Float,
 ): Bitmap {
-    val w = widthPx.coerceAtLeast(2)
-    val h = heightPx.coerceAtLeast(2)
+    var w = widthPx.coerceAtLeast(2)
+    var h = heightPx.coerceAtLeast(2)
+    var radius = cornerRadiusPx
+    val totalPixels = w.toLong() * h.toLong()
+    if (totalPixels > MAX_SHAPE_PIXELS) {
+        val scale = sqrt(MAX_SHAPE_PIXELS.toDouble() / totalPixels.toDouble())
+        w = (w * scale).roundToInt().coerceAtLeast(2)
+        h = (h * scale).roundToInt().coerceAtLeast(2)
+        radius = (cornerRadiusPx * scale).toFloat()
+    }
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     if (Color.alpha(colorArgb) > 0) {
@@ -186,7 +197,7 @@ private fun renderRoundedRectBitmap(
             style = Paint.Style.FILL
         }
         val maxRadius = minOf(w, h) / 2f
-        val safeRadius = cornerRadiusPx.coerceIn(0f, maxRadius)
+        val safeRadius = radius.coerceIn(0f, maxRadius)
         canvas.drawRoundRect(
             RectF(0f, 0f, w.toFloat(), h.toFloat()),
             safeRadius,
@@ -201,7 +212,7 @@ private fun renderCircleBitmap(
     sizePx: Int,
     colorArgb: Int,
 ): Bitmap {
-    val s = sizePx.coerceAtLeast(2)
+    val s = sizePx.coerceIn(2, 128)
     val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     if (Color.alpha(colorArgb) > 0) {
@@ -442,14 +453,14 @@ object YaazhWidgetUpdater {
         val largeIds = manager.getAppWidgetIds(ComponentName(appCtx, YaazhLargeWidgetReceiver::class.java))
         if (compactIds.isEmpty() && largeIds.isEmpty()) return@withLock
 
-        val density = appCtx.resources.displayMetrics.density.coerceAtLeast(3f)
+        val artDensity = appCtx.resources.displayMetrics.density.coerceIn(1.5f, 2.5f)
         val artworkUri = state.currentSong?.artworkUri
         val thumbCompact = if (compactIds.isNotEmpty()) {
             loadRoundedArtworkBitmap(
                 context = appCtx,
                 artworkUri = artworkUri,
-                sizePx = (48f * density).roundToInt(),
-                radiusPx = 14f * density,
+                sizePx = (48f * artDensity).roundToInt(),
+                radiusPx = 14f * artDensity,
             )
         } else {
             null
@@ -458,30 +469,35 @@ object YaazhWidgetUpdater {
             loadRoundedArtworkBitmap(
                 context = appCtx,
                 artworkUri = artworkUri,
-                sizePx = (76f * density).roundToInt(),
-                radiusPx = 18f * density,
+                sizePx = (76f * artDensity).roundToInt(),
+                radiusPx = 18f * artDensity,
             )
         } else {
             null
         }
 
-        if (compactIds.isNotEmpty()) {
-            compactIds.forEach { id ->
-                val opts = manager.getAppWidgetOptions(id)
-                val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(200)
-                val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 72).coerceAtLeast(56)
-                val compactRv = buildCompactRemoteViews(appCtx, state, appearance, thumbCompact, widthDp, heightDp)
-                runCatching { manager.updateAppWidget(id, compactRv) }
+        try {
+            if (compactIds.isNotEmpty()) {
+                compactIds.forEach { id ->
+                    val opts = manager.getAppWidgetOptions(id)
+                    val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(200)
+                    val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 72).coerceAtLeast(56)
+                    val compactRv = buildCompactRemoteViews(appCtx, state, appearance, thumbCompact, widthDp, heightDp)
+                    runCatching { manager.updateAppWidget(id, compactRv) }
+                }
             }
-        }
-        if (largeIds.isNotEmpty()) {
-            largeIds.forEach { id ->
-                val opts = manager.getAppWidgetOptions(id)
-                val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(220)
-                val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 164).coerceAtLeast(110)
-                val largeRv = buildLargeRemoteViews(appCtx, state, appearance, thumbLarge, widthDp, heightDp)
-                runCatching { manager.updateAppWidget(id, largeRv) }
+            if (largeIds.isNotEmpty()) {
+                largeIds.forEach { id ->
+                    val opts = manager.getAppWidgetOptions(id)
+                    val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(220)
+                    val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 164).coerceAtLeast(110)
+                    val largeRv = buildLargeRemoteViews(appCtx, state, appearance, thumbLarge, widthDp, heightDp)
+                    runCatching { manager.updateAppWidget(id, largeRv) }
+                }
             }
+        } finally {
+            thumbCompact?.recycle()
+            thumbLarge?.recycle()
         }
     }
 
@@ -493,7 +509,7 @@ object YaazhWidgetUpdater {
         widthDp: Int = 320,
         heightDp: Int = 72,
     ): RemoteViews {
-        val density = context.resources.displayMetrics.density.coerceAtLeast(3f)
+        val density = context.resources.displayMetrics.density.coerceIn(1f, 2f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val style = resolveWidgetColors(appearance, isNight)
@@ -580,7 +596,7 @@ object YaazhWidgetUpdater {
         widthDp: Int = 320,
         heightDp: Int = 164,
     ): RemoteViews {
-        val density = context.resources.displayMetrics.density.coerceAtLeast(3f)
+        val density = context.resources.displayMetrics.density.coerceIn(1f, 2f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val style = resolveWidgetColors(appearance, isNight)
