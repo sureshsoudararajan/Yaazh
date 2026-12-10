@@ -2,8 +2,14 @@ package com.sureshsoudararajan.yaazh.core.audio
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -26,6 +32,7 @@ import com.sureshsoudararajan.yaazh.core.model.AudioEnginePreference
 import com.sureshsoudararajan.yaazh.core.model.AudioFocusBehavior
 import com.sureshsoudararajan.yaazh.core.model.AudioFormat
 import com.sureshsoudararajan.yaazh.core.model.DecoderDiagnostics
+import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
 import com.sureshsoudararajan.yaazh.core.model.PlaybackPreferences
 import com.sureshsoudararajan.yaazh.core.model.PlaybackState
 import com.sureshsoudararajan.yaazh.core.model.RepeatMode
@@ -140,22 +147,26 @@ class PlaybackController @Inject constructor(
                     .build(),
                 /* handleAudioFocus = */ playbackPreferences.audioFocusBehavior != AudioFocusBehavior.IGNORE,
             )
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(shouldPauseOnUnplug(playbackPreferences.headsetBehavior))
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
         val prefs = playbackPreferences
         val targetSpeed = prefs.playbackSpeed.coerceIn(0.5f, 3.0f)
         val targetPitch = prefs.pitch.coerceIn(0.5f, 2.0f)
+        exo.pauseAtEndOfMediaItems = !prefs.gaplessPlayback
         exo.skipSilenceEnabled = prefs.skipSilence
         exo.playbackParameters = PlaybackParameters(targetSpeed, targetPitch)
         lastAppliedAudioFocus = prefs.audioFocusBehavior
+        lastAppliedGaplessPlayback = prefs.gaplessPlayback
+        lastAppliedHeadsetBehavior = prefs.headsetBehavior
         lastAppliedSkipSilence = prefs.skipSilence
         lastAppliedSpeed = targetSpeed
         lastAppliedPitch = targetPitch
 
         exo.addListener(playerListener)
         player = exo
+        updateHeadsetDeviceCallback(prefs.headsetBehavior)
         attachAudioEffectsAsync(exo.audioSessionId)
         return exo
     }
@@ -169,9 +180,13 @@ class PlaybackController @Inject constructor(
     }
 
     private var lastAppliedAudioFocus: AudioFocusBehavior? = null
+    private var lastAppliedGaplessPlayback: Boolean? = null
+    private var lastAppliedHeadsetBehavior: HeadsetBehavior? = null
     private var lastAppliedSkipSilence: Boolean? = null
     private var lastAppliedSpeed: Float? = null
     private var lastAppliedPitch: Float? = null
+    private var headsetDeviceCallback: AudioDeviceCallback? = null
+    private val knownHeadsetDeviceIds = mutableSetOf<Int>()
 
     fun applyPreferences(prefs: PlaybackPreferences, rgMode: ReplayGainMode, balance: Float, mono: Boolean, boostDb: Float) {
         playbackPreferences = prefs
@@ -199,6 +214,15 @@ class PlaybackController @Inject constructor(
                             .build(),
                         prefs.audioFocusBehavior != AudioFocusBehavior.IGNORE,
                     )
+                }
+                if (lastAppliedGaplessPlayback != prefs.gaplessPlayback) {
+                    lastAppliedGaplessPlayback = prefs.gaplessPlayback
+                    p.pauseAtEndOfMediaItems = !prefs.gaplessPlayback
+                }
+                if (lastAppliedHeadsetBehavior != prefs.headsetBehavior) {
+                    lastAppliedHeadsetBehavior = prefs.headsetBehavior
+                    p.setHandleAudioBecomingNoisy(shouldPauseOnUnplug(prefs.headsetBehavior))
+                    updateHeadsetDeviceCallback(prefs.headsetBehavior)
                 }
                 if (lastAppliedSkipSilence != prefs.skipSilence) {
                     lastAppliedSkipSilence = prefs.skipSilence
@@ -627,6 +651,7 @@ class PlaybackController @Inject constructor(
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
         fadeJob?.cancel()
+        unregisterHeadsetDeviceCallback()
         serviceStarted = false
         audioEffectsController.releaseEffects()
         player?.removeListener(playerListener)
@@ -655,19 +680,110 @@ class PlaybackController @Inject constructor(
 
     private fun fadeInAndPlay(p: ExoPlayer) {
         fadeJob?.cancel()
-        yaazhAudioProcessor.fadeMultiplier = 1.0f
-        p.play()
+        if (playbackPreferences.fadeInOutOnPause) {
+            yaazhAudioProcessor.fadeMultiplier = 0.05f
+            p.play()
+            fadeJob = scope.launch {
+                val steps = 10
+                for (step in 1..steps) {
+                    delay(20L)
+                    yaazhAudioProcessor.fadeMultiplier = (step.toFloat() / steps).coerceIn(0.05f, 1.0f)
+                }
+                yaazhAudioProcessor.fadeMultiplier = 1.0f
+            }
+        } else {
+            yaazhAudioProcessor.fadeMultiplier = 1.0f
+            p.play()
+        }
     }
 
     private fun fadeOutAndPause(p: ExoPlayer) {
+        val fadingInOrIdle = fadeJob?.isActive == true
         fadeJob?.cancel()
-        p.pause()
-        yaazhAudioProcessor.fadeMultiplier = 1.0f
+        if (playbackPreferences.fadeInOutOnPause && p.isPlaying && !fadingInOrIdle) {
+            val startGain = yaazhAudioProcessor.fadeMultiplier.coerceIn(0.1f, 1.0f)
+            fadeJob = scope.launch {
+                val steps = 8
+                for (step in (steps - 1) downTo 1) {
+                    yaazhAudioProcessor.fadeMultiplier = (startGain * step / steps).coerceIn(0.05f, 1.0f)
+                    delay(20L)
+                }
+                p.pause()
+                yaazhAudioProcessor.fadeMultiplier = 1.0f
+                saveCurrentPositionIfEnabled(p)
+            }
+        } else {
+            p.pause()
+            yaazhAudioProcessor.fadeMultiplier = 1.0f
+            saveCurrentPositionIfEnabled(p)
+        }
+    }
+
+    private fun saveCurrentPositionIfEnabled(p: ExoPlayer) {
         if (playbackPreferences.rememberLastPosition) {
             queueSongs.getOrNull(logicalIndex(p))?.let { current ->
                 onPositionSaved?.invoke(current.id, p.currentPosition.coerceAtLeast(0L))
             }
         }
+    }
+
+    private fun shouldPauseOnUnplug(behavior: HeadsetBehavior): Boolean =
+        behavior == HeadsetBehavior.PAUSE_ON_UNPLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
+
+    private fun shouldResumeOnPlug(behavior: HeadsetBehavior): Boolean =
+        behavior == HeadsetBehavior.RESUME_ON_PLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
+
+    private fun isExternalHeadsetDevice(info: AudioDeviceInfo): Boolean = when (info.type) {
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_USB_HEADSET -> true
+        else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            info.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+    }
+
+    private fun updateHeadsetDeviceCallback(behavior: HeadsetBehavior) {
+        if (!shouldResumeOnPlug(behavior)) {
+            unregisterHeadsetDeviceCallback()
+            return
+        }
+        if (headsetDeviceCallback != null) return
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        knownHeadsetDeviceIds.clear()
+        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter(::isExternalHeadsetDevice)
+            .forEach { knownHeadsetDeviceIds.add(it.id) }
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                val newlyConnected = addedDevices.any { dev ->
+                    isExternalHeadsetDevice(dev) && knownHeadsetDeviceIds.add(dev.id)
+                }
+                if (newlyConnected) {
+                    val p = player ?: return
+                    if (queueSongs.isNotEmpty() && !p.isPlaying && shouldResumeOnPlug(playbackPreferences.headsetBehavior)) {
+                        ensureServiceStarted()
+                        if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+                            p.prepare()
+                        }
+                        fadeInAndPlay(p)
+                    }
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                removedDevices.forEach { knownHeadsetDeviceIds.remove(it.id) }
+            }
+        }
+        headsetDeviceCallback = callback
+        audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+    }
+
+    private fun unregisterHeadsetDeviceCallback() {
+        val cb = headsetDeviceCallback ?: return
+        headsetDeviceCallback = null
+        knownHeadsetDeviceIds.clear()
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        audioManager?.unregisterAudioDeviceCallback(cb)
     }
 
     fun onServiceCreated() {
