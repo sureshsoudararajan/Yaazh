@@ -1,6 +1,8 @@
 package com.sureshsoudararajan.yaazh.core.database
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -30,10 +32,6 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Singleton
@@ -91,21 +89,9 @@ abstract class YaazhDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `song_stats` (
-                        `song_id` INTEGER NOT NULL,
-                        `play_count` INTEGER NOT NULL,
-                        `last_played_ms` INTEGER NOT NULL,
-                        PRIMARY KEY(`song_id`),
-                        FOREIGN KEY(`song_id`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
-                    )
-                    """.trimIndent(),
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_stats_play_count` ON `song_stats` (`play_count`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_stats_last_played_ms` ON `song_stats` (`last_played_ms`)")
-                db.execSQL(
-                    """
-                    INSERT OR IGNORE INTO `song_stats` (`song_id`, `play_count`, `last_played_ms`)
-                    SELECT `id`, `play_count`, `last_played_ms` FROM `songs`
+                    CREATE TEMP TABLE IF NOT EXISTS `song_stats_stage` AS
+                    SELECT `id` AS `song_id`, `play_count`, `last_played_ms`
+                    FROM `songs`
                     WHERE `play_count` > 0 OR `last_played_ms` > 0
                     """.trimIndent(),
                 )
@@ -177,6 +163,26 @@ abstract class YaazhDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_is_favorite` ON `songs` (`is_favorite`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_file_size_bytes` ON `songs` (`file_size_bytes`)")
                 db.execSQL("INSERT INTO `songs_fts`(`songs_fts`) VALUES('rebuild')")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `song_stats` (
+                        `song_id` INTEGER NOT NULL,
+                        `play_count` INTEGER NOT NULL,
+                        `last_played_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`song_id`),
+                        FOREIGN KEY(`song_id`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_stats_play_count` ON `song_stats` (`play_count`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_stats_last_played_ms` ON `song_stats` (`last_played_ms`)")
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `song_stats` (`song_id`, `play_count`, `last_played_ms`)
+                    SELECT `song_id`, `play_count`, `last_played_ms` FROM `song_stats_stage`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE IF EXISTS `song_stats_stage`")
             }
         }
     }
@@ -187,9 +193,8 @@ abstract class YaazhDatabase : RoomDatabase() {
 object DatabaseModule {
     @Provides
     @Singleton
-    fun provideYaazhDatabase(@ApplicationContext context: Context): YaazhDatabase {
-        lateinit var dbRef: YaazhDatabase
-        dbRef = Room.databaseBuilder(
+    fun provideYaazhDatabase(@ApplicationContext context: Context): YaazhDatabase =
+        Room.databaseBuilder(
             context,
             YaazhDatabase::class.java,
             "yaazh_library.db",
@@ -199,22 +204,18 @@ object DatabaseModule {
                 object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)
-                        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                            val builtIns = DefaultEqualizerPresets.builtInPresets.map { preset ->
-                                EqualizerPresetEntity(
-                                    name = preset.name,
-                                    bandLevelsJson = Json.encodeToString(preset.bandLevelsMb),
-                                    isBuiltIn = true,
-                                )
+                        DefaultEqualizerPresets.builtInPresets.forEach { preset ->
+                            val values = ContentValues().apply {
+                                put("name", preset.name)
+                                put("band_levels_json", Json.encodeToString(preset.bandLevelsMb))
+                                put("is_built_in", 1)
                             }
-                            dbRef.equalizerPresetDao().insertAllIgnore(builtIns)
+                            db.insert("equalizer_presets", SQLiteDatabase.CONFLICT_IGNORE, values)
                         }
                     }
                 },
             )
             .build()
-        return dbRef
-    }
 
     @Provides
     fun provideSongDao(db: YaazhDatabase): SongDao = db.songDao()
