@@ -88,6 +88,7 @@ class PlaybackController @Inject constructor(
     private var windowStartIndex = 0
     private var windowEndExclusive = 0
     private var lastLogicalIndex = -1
+    private var crossfadeTriggeredForIndex = -1
     private var playSongsJob: Job? = null
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -404,6 +405,10 @@ class PlaybackController @Inject constructor(
         scope.launch {
             player?.let { p ->
                 val target = positionMs.coerceAtLeast(0L)
+                crossfadeTriggeredForIndex = -1
+                if (fadeJob?.isActive != true) {
+                    yaazhAudioProcessor.fadeMultiplier = 1f
+                }
                 p.seekTo(target)
                 _playbackState.update { it.copy(positionMs = target) }
             }
@@ -436,6 +441,10 @@ class PlaybackController @Inject constructor(
                     ) {
                         jumpToLogicalIndex(p, queueSongs.lastIndex, startPlayback = true)
                     } else {
+                        crossfadeTriggeredForIndex = -1
+                        if (fadeJob?.isActive != true) {
+                            yaazhAudioProcessor.fadeMultiplier = 1f
+                        }
                         p.seekTo(0L)
                         if (!p.isPlaying) fadeInAndPlay(p)
                     }
@@ -685,7 +694,6 @@ class PlaybackController @Inject constructor(
     private fun startPositionTicker() {
         if (positionTickerJob?.isActive == true) return
         positionTickerJob = scope.launch {
-            var crossfadeTriggeredForIndex = -1
             var lastPositionSavedAtMs = 0L
             var lastListeningFlushAtMs = SystemClock.elapsedRealtime()
             while (isActive) {
@@ -705,7 +713,15 @@ class PlaybackController @Inject constructor(
                     if (remaining in 1..crossfadeMs) {
                         yaazhAudioProcessor.fadeMultiplier = (remaining.toFloat() / crossfadeMs).coerceIn(0.08f, 1f)
                         crossfadeTriggeredForIndex = idx
-                    } else if (crossfadeTriggeredForIndex != idx) {
+                    } else {
+                        crossfadeTriggeredForIndex = -1
+                        if (fadeJob?.isActive != true) {
+                            yaazhAudioProcessor.fadeMultiplier = 1f
+                        }
+                    }
+                } else if (crossfadeTriggeredForIndex != -1) {
+                    crossfadeTriggeredForIndex = -1
+                    if (fadeJob?.isActive != true) {
                         yaazhAudioProcessor.fadeMultiplier = 1f
                     }
                 }
@@ -899,6 +915,7 @@ class PlaybackController @Inject constructor(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val isCurrentlyPlaying = player?.isPlaying == true
             flushListeningTime(stillPlaying = isCurrentlyPlaying)
+            crossfadeTriggeredForIndex = -1
             yaazhAudioProcessor.fadeMultiplier = 1f
             player?.let { p ->
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
