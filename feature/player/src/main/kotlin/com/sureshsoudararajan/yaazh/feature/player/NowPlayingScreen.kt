@@ -1,10 +1,13 @@
 package com.sureshsoudararajan.yaazh.feature.player
 
+import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -94,9 +97,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -147,13 +155,16 @@ fun NowPlayingRoute(
         }
     }
 
-    // Extract dynamic accent background from album artwork
+    // Extract dynamic accent background and optional frosted backdrop from album artwork
     val fallbackBg = MaterialTheme.colorScheme.surface
+    val blurEnabled = state.appearance.blurEffectsEnabled
     var artworkAccentColor by remember { mutableStateOf<Color?>(null) }
-    LaunchedEffect(song?.artworkUri) {
+    var artworkBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(song?.artworkUri, blurEnabled) {
         val uri = song?.artworkUri
         if (uri.isNullOrBlank()) {
             artworkAccentColor = null
+            artworkBackdrop = null
             return@LaunchedEffect
         }
         val extracted = withContext(Dispatchers.IO) {
@@ -168,10 +179,22 @@ fun NowPlayingRoute(
                 val bmp = (res?.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
                 val palette = Palette.from(bmp).generate()
                 val swatch = palette.darkVibrantSwatch ?: palette.vibrantSwatch ?: palette.mutedSwatch
-                swatch?.rgb?.let(::Color)
+                val accent = swatch?.rgb?.let(::Color)
+                val backdrop = if (blurEnabled) {
+                    val safeBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        bmp.copy(Bitmap.Config.ARGB_8888, false)
+                    } else {
+                        Bitmap.createScaledBitmap(bmp, 24, 24, true)
+                    }
+                    safeBmp.asImageBitmap()
+                } else {
+                    null
+                }
+                accent to backdrop
             }.getOrNull()
         }
-        artworkAccentColor = extracted
+        artworkAccentColor = extracted?.first
+        artworkBackdrop = extracted?.second
     }
 
     val animatedTint by animateColorAsState(
@@ -190,9 +213,45 @@ fun NowPlayingRoute(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(fallbackBg)
-            .background(Brush.verticalGradient(listOf(animatedTint, fallbackBg))),
+            .background(fallbackBg),
     ) {
+        val backdrop = artworkBackdrop
+        if (blurEnabled && backdrop != null) {
+            Image(
+                bitmap = backdrop,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+                alpha = 0.42f,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(48.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                animatedTint,
+                                fallbackBg.copy(alpha = 0.88f),
+                            ),
+                        ),
+                    ),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(animatedTint, fallbackBg))),
+            )
+        }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             snackbarHost = { SnackbarHost(snackbarHostState) },
