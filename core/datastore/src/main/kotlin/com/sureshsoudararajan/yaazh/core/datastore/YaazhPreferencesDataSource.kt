@@ -306,6 +306,12 @@ class YaazhPreferencesDataSource @Inject constructor(
             .apply()
     }
 
+    fun getLastPlaybackPosition(): Pair<Long, Long> {
+        val songId = positionPrefs.getLong("last_played_song_id", 0L)
+        val posMs = positionPrefs.getLong("last_played_pos_ms", 0L).coerceAtLeast(0L)
+        return songId to posMs
+    }
+
     suspend fun setReplayGainMode(mode: ReplayGainMode) {
         dataStore.edit { it[Keys.REPLAY_GAIN_MODE] = mode.name }
     }

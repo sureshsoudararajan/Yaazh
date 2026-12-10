@@ -254,6 +254,29 @@ class LibraryRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun restoreLastPlayback() = withContext(dispatchers.io) {
+        val prefs = preferencesDataSource.playbackPreferences.first()
+        if (!prefs.rememberLastPosition && !prefs.resumeOnStartup) return@withContext
+        if (playbackController.playbackState.value.queue.isNotEmpty()) return@withContext
+        val (savedSongId, savedPosMs) = preferencesDataSource.getLastPlaybackPosition()
+        if (savedSongId <= 0L) return@withContext
+        val songs = songDao.observeAllByTitleAsc().first().map { it.toDomain() }
+        val startIdx = songs.indexOfFirst { it.id == savedSongId }
+        if (startIdx < 0) return@withContext
+        val clampedPos = if (prefs.rememberLastPosition) {
+            val maxDur = songs[startIdx].durationMs
+            if (maxDur > 0L) savedPosMs.coerceIn(0L, maxDur) else savedPosMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        playbackController.restoreSessionQueue(
+            songs = songs,
+            startIndex = startIdx,
+            positionMs = clampedPos,
+            autoPlay = prefs.resumeOnStartup,
+        )
+    }
+
     override suspend fun scanLibrary(forceRebuild: Boolean) = withContext(dispatchers.io) {
         if (_scanProgress.value.isScanning) return@withContext
         _scanProgress.value = ScanProgress(isScanning = true)

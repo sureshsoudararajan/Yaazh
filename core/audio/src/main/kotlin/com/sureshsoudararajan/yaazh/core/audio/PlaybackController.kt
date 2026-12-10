@@ -2,6 +2,10 @@ package com.sureshsoudararajan.yaazh.core.audio
 
 import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -50,6 +54,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.sqrt
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -187,6 +192,29 @@ class PlaybackController @Inject constructor(
     private var lastAppliedPitch: Float? = null
     private var headsetDeviceCallback: AudioDeviceCallback? = null
     private val knownHeadsetDeviceIds = mutableSetOf<Int>()
+    private var shakeSensorRegistered = false
+    private var lastShakeTriggeredElapsedMs = 0L
+
+    private val shakeListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (!playbackPreferences.shakeToSkipEnabled) return
+            val p = player ?: return
+            if (!p.isPlaying) return
+            val gx = event.values[0] / SensorManager.GRAVITY_EARTH
+            val gy = event.values[1] / SensorManager.GRAVITY_EARTH
+            val gz = event.values[2] / SensorManager.GRAVITY_EARTH
+            val gForce = sqrt(gx * gx + gy * gy + gz * gz)
+            if (gForce > SHAKE_G_THRESHOLD) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastShakeTriggeredElapsedMs >= SHAKE_COOLDOWN_MS) {
+                    lastShakeTriggeredElapsedMs = now
+                    skipToNext()
+                }
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
 
     fun applyPreferences(prefs: PlaybackPreferences, rgMode: ReplayGainMode, balance: Float, mono: Boolean, boostDb: Float) {
         playbackPreferences = prefs
@@ -230,13 +258,54 @@ class PlaybackController @Inject constructor(
                 }
                 val targetSpeed = prefs.playbackSpeed.coerceIn(0.5f, 3.0f)
                 val targetPitch = prefs.pitch.coerceIn(0.5f, 2.0f)
-                if (lastAppliedSpeed != targetSpeed || lastAppliedPitch != targetPitch) {
+                if (lastAppliedPitch != targetPitch || lastAppliedSpeed != targetSpeed) {
                     lastAppliedSpeed = targetSpeed
                     lastAppliedPitch = targetPitch
                     p.playbackParameters = PlaybackParameters(targetSpeed, targetPitch)
                 }
+                updateShakeSensorState(p.isPlaying)
                 applyReplayGainForCurrentSong()
             }
+        }
+    }
+
+    /**
+     * Restores the previously played queue and playback offset at startup without forcing
+     * playback unless [autoPlay] (`resumeOnStartup`) is enabled.
+     */
+    fun restoreSessionQueue(
+        songs: List<Song>,
+        startIndex: Int,
+        positionMs: Long,
+        autoPlay: Boolean,
+    ) {
+        if (songs.isEmpty()) return
+        val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
+        val safePos = positionMs.coerceAtLeast(0L)
+        val snapshot = songs.toList()
+        scope.launch {
+            if (queueSongs.isNotEmpty() || playSongsJob != null) return@launch
+            val start = (safeIndex - WINDOW_RADIUS).coerceAtLeast(0)
+            val end = (safeIndex + WINDOW_RADIUS + 1).coerceAtMost(snapshot.size)
+            val mediaItems = withContext(dispatchers.default) {
+                snapshot.subList(start, end).map { it.toMediaItem() }
+            }
+            if (queueSongs.isNotEmpty() || playSongsJob != null) return@launch
+            if (autoPlay) {
+                ensureServiceStarted()
+            }
+            val p = getOrCreatePlayer()
+            queueSongs = snapshot.toMutableList()
+            windowStartIndex = start
+            windowEndExclusive = end
+            lastLogicalIndex = safeIndex
+            p.shuffleModeEnabled = false
+            p.setMediaItems(mediaItems, safeIndex - start, safePos)
+            p.prepare()
+            if (autoPlay) {
+                fadeInAndPlay(p)
+            }
+            syncStateFromPlayer(p, explicitPositionMs = safePos)
         }
     }
 
@@ -648,10 +717,12 @@ class PlaybackController @Inject constructor(
 
     fun release() {
         flushListeningTime(stillPlaying = false)
+        player?.let(::saveCurrentPositionIfEnabled)
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
         fadeJob?.cancel()
         unregisterHeadsetDeviceCallback()
+        updateShakeSensorState(isPlaying = false)
         serviceStarted = false
         audioEffectsController.releaseEffects()
         player?.removeListener(playerListener)
@@ -784,6 +855,18 @@ class PlaybackController @Inject constructor(
         knownHeadsetDeviceIds.clear()
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         audioManager?.unregisterAudioDeviceCallback(cb)
+    }
+
+    private fun updateShakeSensorState(isPlaying: Boolean) {
+        val shouldListen = isPlaying && playbackPreferences.shakeToSkipEnabled
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        if (shouldListen && !shakeSensorRegistered) {
+            val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            shakeSensorRegistered = sm.registerListener(shakeListener, accel, SensorManager.SENSOR_DELAY_UI)
+        } else if (!shouldListen && shakeSensorRegistered) {
+            sm.unregisterListener(shakeListener)
+            shakeSensorRegistered = false
+        }
     }
 
     fun onServiceCreated() {
@@ -993,7 +1076,7 @@ class PlaybackController @Inject constructor(
         }
     }
 
-    private fun syncStateFromPlayer(p: ExoPlayer) {
+    private fun syncStateFromPlayer(p: ExoPlayer, explicitPositionMs: Long? = null) {
         val idx = logicalIndex(p)
         val currentSong = queueSongs.getOrNull(idx)
         val dur = p.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: currentSong?.durationMs ?: 0L
@@ -1015,7 +1098,7 @@ class PlaybackController @Inject constructor(
                 queue = queueSongs.toList(),
                 currentIndex = idx,
                 isPlaying = p.isPlaying,
-                positionMs = p.currentPosition.coerceAtLeast(0L),
+                positionMs = explicitPositionMs ?: p.currentPosition.coerceAtLeast(0L),
                 durationMs = dur,
                 shuffleEnabled = effectiveShuffle,
                 repeatMode = when (p.repeatMode) {
@@ -1033,6 +1116,7 @@ class PlaybackController @Inject constructor(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             flushListeningTime(stillPlaying = isPlaying)
+            updateShakeSensorState(isPlaying)
             player?.let { syncStateFromPlayer(it) }
             if (isPlaying) {
                 startPositionTicker()
@@ -1155,5 +1239,7 @@ class PlaybackController @Inject constructor(
         const val WINDOW_PREFETCH_MARGIN = 15
         const val MAX_UNWINDOWED_QUEUE_SIZE = WINDOW_RADIUS * 2 + 1
         const val MAX_WINDOW_ITEMS = WINDOW_RADIUS * 3
+        const val SHAKE_G_THRESHOLD = 2.7f
+        const val SHAKE_COOLDOWN_MS = 1_500L
     }
 }

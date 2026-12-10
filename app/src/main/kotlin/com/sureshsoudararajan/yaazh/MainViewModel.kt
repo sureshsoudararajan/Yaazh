@@ -23,6 +23,12 @@ class MainViewModel @Inject constructor(
 ) : ViewModel() {
     private var startupScanTriggered = false
 
+    init {
+        viewModelScope.launch {
+            libraryRepository.restoreLastPlayback()
+        }
+    }
+
     val appearancePreferences: StateFlow<AppearancePreferences> =
         preferencesRepository.appearancePreferences.stateIn(
             scope = viewModelScope,
