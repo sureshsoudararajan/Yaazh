@@ -7,7 +7,7 @@
         android:shortcutShortLabel="@string/shortcut_search">
         <intent
             android:action="com.sureshsoudararajan.yaazh.SHORTCUT_SEARCH"
-            android:targetPackage="com.sureshsoudararajan.yaazh"
+            android:targetPackage="@string/yaazh_application_id"
             android:targetClass="com.sureshsoudararajan.yaazh.MainActivity" />
     </shortcut>
     <shortcut
@@ -17,7 +17,7 @@
         android:shortcutShortLabel="@string/shortcut_favorites">
         <intent
             android:action="com.sureshsoudararajan.yaazh.SHORTCUT_FAVORITES"
-            android:targetPackage="com.sureshsoudararajan.yaazh"
+            android:targetPackage="@string/yaazh_application_id"
             android:targetClass="com.sureshsoudararajan.yaazh.MainActivity" />
     </shortcut>
     <shortcut
@@ -27,7 +27,7 @@
         android:shortcutShortLabel="@string/shortcut_recently_played">
         <intent
             android:action="com.sureshsoudararajan.yaazh.SHORTCUT_RECENTLY_PLAYED"
-            android:targetPackage="com.sureshsoudararajan.yaazh"
+            android:targetPackage="@string/yaazh_application_id"
             android:targetClass="com.sureshsoudararajan.yaazh.MainActivity" />
     </shortcut>
 </shortcuts>

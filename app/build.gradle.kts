@@ -22,6 +22,7 @@ android {
         versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resValue("string", "yaazh_application_id", "com.sureshsoudararajan.yaazh")
     }
 
     signingConfigs {
@@ -45,6 +46,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            resValue("string", "yaazh_application_id", "com.sureshsoudararajan.yaazh.debug")
         }
         release {
             isMinifyEnabled = true
