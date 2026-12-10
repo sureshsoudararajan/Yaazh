@@ -93,6 +93,10 @@ int avioReadPacket(void *opaque, uint8_t *buf, int bufSize) {
         detachIfNeeded(attached);
         return AVERROR(EIO);
     }
+    if (read <= -2) {
+        detachIfNeeded(attached);
+        return AVERROR(EIO);
+    }
     if (read <= 0) {
         detachIfNeeded(attached);
         return AVERROR_EOF;
