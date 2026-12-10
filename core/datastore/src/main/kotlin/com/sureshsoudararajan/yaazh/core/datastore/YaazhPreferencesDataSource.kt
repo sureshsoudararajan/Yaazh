@@ -49,6 +49,18 @@ object DataStoreModule {
         context.yaazhDataStore
 }
 
+data class PersistedHardwareEffects(
+    val equalizerEnabled: Boolean = false,
+    val presetName: String = "Normal",
+    val bandLevelsMb: List<Int> = emptyList(),
+    val bassBoostEnabled: Boolean = false,
+    val bassBoostStrength: Int = 0,
+    val virtualizerEnabled: Boolean = false,
+    val virtualizerStrength: Int = 0,
+    val loudnessEnabled: Boolean = false,
+    val loudnessGainMb: Int = 0,
+)
+
 @Singleton
 class YaazhPreferencesDataSource @Inject constructor(
     @ApplicationContext context: Context,
@@ -105,6 +117,15 @@ class YaazhPreferencesDataSource @Inject constructor(
         val BALANCE = floatPreferencesKey("balance")
         val MONO_ENABLED = booleanPreferencesKey("mono_enabled")
         val VOLUME_BOOST_DB = floatPreferencesKey("volume_boost_db")
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_PRESET_NAME = stringPreferencesKey("eq_preset_name")
+        val EQ_BAND_LEVELS = stringPreferencesKey("eq_band_levels_mb")
+        val BASS_BOOST_ENABLED = booleanPreferencesKey("bass_boost_enabled")
+        val BASS_BOOST_STRENGTH = intPreferencesKey("bass_boost_strength")
+        val VIRTUALIZER_ENABLED = booleanPreferencesKey("virtualizer_enabled")
+        val VIRTUALIZER_STRENGTH = intPreferencesKey("virtualizer_strength")
+        val LOUDNESS_ENABLED = booleanPreferencesKey("loudness_enabled")
+        val LOUDNESS_GAIN_MB = intPreferencesKey("loudness_gain_mb")
     }
 
     val appearancePreferences: Flow<AppearancePreferences> = dataStore.data.map { prefs ->
@@ -178,6 +199,26 @@ class YaazhPreferencesDataSource @Inject constructor(
     val balance: Flow<Float> = dataStore.data.map { (it[Keys.BALANCE] ?: 0f).coerceIn(-1f, 1f) }
     val monoEnabled: Flow<Boolean> = dataStore.data.map { it[Keys.MONO_ENABLED] ?: false }
     val volumeBoostDb: Flow<Float> = dataStore.data.map { (it[Keys.VOLUME_BOOST_DB] ?: 0f).coerceIn(0f, 6f) }
+
+    val hardwareEffects: Flow<PersistedHardwareEffects> = dataStore.data.map { prefs ->
+        val rawLevels = prefs[Keys.EQ_BAND_LEVELS].orEmpty()
+        val parsedLevels = if (rawLevels.isBlank()) {
+            emptyList()
+        } else {
+            rawLevels.split(',').mapNotNull { it.trim().toIntOrNull() }
+        }
+        PersistedHardwareEffects(
+            equalizerEnabled = prefs[Keys.EQ_ENABLED] ?: false,
+            presetName = prefs[Keys.EQ_PRESET_NAME].orEmpty().ifBlank { "Normal" },
+            bandLevelsMb = parsedLevels,
+            bassBoostEnabled = prefs[Keys.BASS_BOOST_ENABLED] ?: false,
+            bassBoostStrength = (prefs[Keys.BASS_BOOST_STRENGTH] ?: 0).coerceIn(0, 1000),
+            virtualizerEnabled = prefs[Keys.VIRTUALIZER_ENABLED] ?: false,
+            virtualizerStrength = (prefs[Keys.VIRTUALIZER_STRENGTH] ?: 0).coerceIn(0, 1000),
+            loudnessEnabled = prefs[Keys.LOUDNESS_ENABLED] ?: false,
+            loudnessGainMb = (prefs[Keys.LOUDNESS_GAIN_MB] ?: 0).coerceIn(0, 1500),
+        )
+    }
 
     suspend fun updateAppearance(transform: (AppearancePreferences) -> AppearancePreferences) {
         dataStore.edit { prefs ->
@@ -326,6 +367,38 @@ class YaazhPreferencesDataSource @Inject constructor(
 
     suspend fun setVolumeBoostDb(db: Float) {
         dataStore.edit { it[Keys.VOLUME_BOOST_DB] = db.coerceIn(0f, 6f) }
+    }
+
+    suspend fun setEqualizerEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setEqualizerBands(presetName: String, bandLevelsMb: List<Int>) {
+        dataStore.edit { prefs ->
+            prefs[Keys.EQ_PRESET_NAME] = presetName.ifBlank { "Custom" }
+            prefs[Keys.EQ_BAND_LEVELS] = bandLevelsMb.joinToString(",")
+        }
+    }
+
+    suspend fun setBassBoost(enabled: Boolean, strength: Int) {
+        dataStore.edit { prefs ->
+            prefs[Keys.BASS_BOOST_ENABLED] = enabled
+            prefs[Keys.BASS_BOOST_STRENGTH] = strength.coerceIn(0, 1000)
+        }
+    }
+
+    suspend fun setVirtualizer(enabled: Boolean, strength: Int) {
+        dataStore.edit { prefs ->
+            prefs[Keys.VIRTUALIZER_ENABLED] = enabled
+            prefs[Keys.VIRTUALIZER_STRENGTH] = strength.coerceIn(0, 1000)
+        }
+    }
+
+    suspend fun setLoudnessEnhancer(enabled: Boolean, gainMb: Int) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LOUDNESS_ENABLED] = enabled
+            prefs[Keys.LOUDNESS_GAIN_MB] = gainMb.coerceIn(0, 1500)
+        }
     }
 
     suspend fun resetAll() {

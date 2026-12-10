@@ -13,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,6 +27,20 @@ class PlaybackRepositoryImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
+        scope.launch {
+            val savedEffects = preferencesDataSource.hardwareEffects.first()
+            controller.audioEffectsController.restorePersistedState(
+                equalizerEnabled = savedEffects.equalizerEnabled,
+                presetName = savedEffects.presetName,
+                bandLevelsMb = savedEffects.bandLevelsMb,
+                bassBoostEnabled = savedEffects.bassBoostEnabled,
+                bassBoostStrength = savedEffects.bassBoostStrength,
+                virtualizerEnabled = savedEffects.virtualizerEnabled,
+                virtualizerStrength = savedEffects.virtualizerStrength,
+                loudnessEnabled = savedEffects.loudnessEnabled,
+                loudnessGainMb = savedEffects.loudnessGainMb,
+            )
+        }
         scope.launch {
             combine(
                 preferencesDataSource.playbackPreferences,

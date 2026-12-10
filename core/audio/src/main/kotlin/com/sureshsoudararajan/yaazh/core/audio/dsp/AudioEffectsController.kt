@@ -31,6 +31,7 @@ class AudioEffectsController @Inject constructor() {
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var userModifiedEffects: Boolean = false
 
     private val _state = MutableStateFlow(AudioEffectsState())
     val state: StateFlow<AudioEffectsState> = _state.asStateFlow()
@@ -62,7 +63,51 @@ class AudioEffectsController @Inject constructor() {
     }
 
     @Synchronized
+    fun restorePersistedState(
+        equalizerEnabled: Boolean,
+        presetName: String,
+        bandLevelsMb: List<Int>,
+        bassBoostEnabled: Boolean,
+        bassBoostStrength: Int,
+        virtualizerEnabled: Boolean,
+        virtualizerStrength: Int,
+        loudnessEnabled: Boolean,
+        loudnessGainMb: Int,
+    ) {
+        if (userModifiedEffects) return
+        _state.update { prev ->
+            val baseBands = if (prev.bands.isNotEmpty()) prev.bands else defaultEqualizerBands()
+            val updatedBands = if (bandLevelsMb.isNotEmpty()) {
+                val resampled = DefaultEqualizerPresets.resampleBands(bandLevelsMb, baseBands.size)
+                baseBands.mapIndexed { idx, band ->
+                    val target = (resampled.getOrNull(idx) ?: band.levelMb)
+                        .coerceIn(band.minLevelMb, band.maxLevelMb)
+                    band.copy(levelMb = target)
+                }
+            } else {
+                baseBands
+            }
+            prev.copy(
+                equalizerEnabled = equalizerEnabled,
+                bandCount = updatedBands.size.coerceAtLeast(5),
+                bands = updatedBands,
+                activePresetName = presetName.ifBlank { prev.activePresetName },
+                bassBoostEnabled = bassBoostEnabled,
+                bassBoostStrength = bassBoostStrength.coerceIn(0, 1000),
+                virtualizerEnabled = virtualizerEnabled,
+                virtualizerStrength = virtualizerStrength.coerceIn(0, 1000),
+                loudnessEnabled = loudnessEnabled,
+                loudnessGainMb = loudnessGainMb.coerceIn(0, 1500),
+            )
+        }
+        if (currentSessionId > 0) {
+            reapplyAllEffects()
+        }
+    }
+
+    @Synchronized
     fun setEqualizerEnabled(enabled: Boolean) {
+        userModifiedEffects = true
         _state.update { it.copy(equalizerEnabled = enabled) }
         if (enabled) {
             ensureEqualizerAttached()
@@ -73,6 +118,7 @@ class AudioEffectsController @Inject constructor() {
 
     @Synchronized
     fun setBandLevel(bandIndex: Int, levelMb: Int) {
+        userModifiedEffects = true
         val currentBands = _state.value.bands.toMutableList()
         if (bandIndex in currentBands.indices) {
             val band = currentBands[bandIndex]
@@ -87,6 +133,7 @@ class AudioEffectsController @Inject constructor() {
 
     @Synchronized
     fun applyPreset(preset: EqualizerPreset) {
+        userModifiedEffects = true
         val currentBands = _state.value.bands
         if (currentBands.isNotEmpty()) {
             val resampled = DefaultEqualizerPresets.resampleBands(preset.bandLevelsMb, currentBands.size)
@@ -105,6 +152,7 @@ class AudioEffectsController @Inject constructor() {
 
     @Synchronized
     fun setBassBoost(enabled: Boolean, strength: Int) {
+        userModifiedEffects = true
         val clamped = strength.coerceIn(0, 1000)
         _state.update { it.copy(bassBoostEnabled = enabled, bassBoostStrength = clamped) }
         if (enabled) {
@@ -116,6 +164,7 @@ class AudioEffectsController @Inject constructor() {
 
     @Synchronized
     fun setVirtualizer(enabled: Boolean, strength: Int) {
+        userModifiedEffects = true
         val clamped = strength.coerceIn(0, 1000)
         _state.update { it.copy(virtualizerEnabled = enabled, virtualizerStrength = clamped) }
         if (enabled) {
@@ -127,6 +176,7 @@ class AudioEffectsController @Inject constructor() {
 
     @Synchronized
     fun setLoudnessEnhancer(enabled: Boolean, gainMb: Int) {
+        userModifiedEffects = true
         val clamped = gainMb.coerceIn(0, 1500)
         _state.update { it.copy(loudnessEnabled = enabled, loudnessGainMb = clamped) }
         if (enabled) {
