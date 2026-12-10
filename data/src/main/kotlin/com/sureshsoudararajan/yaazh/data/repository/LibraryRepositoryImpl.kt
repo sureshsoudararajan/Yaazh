@@ -120,17 +120,17 @@ class LibraryRepositoryImpl @Inject constructor(
     override fun observeFolders(): Flow<List<FolderItem>> =
         songDao.observeAllByTitleAsc().map { entities ->
             entities.groupBy { entity ->
-                val p = entity.filePath
-                if (p.startsWith("/")) {
-                    p.substringBeforeLast('/', "/")
-                } else {
-                    entity.contentUri.substringBeforeLast('/')
-                }
+                extractFolderKey(entity)
             }.map { (folderPath, items) ->
                 val isSaf = !folderPath.startsWith("/")
+                val displayName = if (isSaf) {
+                    folderPath.substringAfterLast('/').substringAfterLast(':').ifBlank { folderPath }
+                } else {
+                    folderPath.substringAfterLast('/').ifBlank { "/" }
+                }
                 FolderItem(
                     path = folderPath,
-                    displayName = folderPath.substringAfterLast('/').ifBlank { folderPath },
+                    displayName = displayName,
                     songCount = items.size,
                     totalSizeBytes = items.sumOf { it.fileSizeBytes },
                     isSafUri = isSaf,
@@ -169,7 +169,35 @@ class LibraryRepositoryImpl @Inject constructor(
         songDao.observeSongsByGenre(genre).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeSongsByFolder(folderPath: String): Flow<List<Song>> =
-        songDao.observeSongsByFolderPrefix(folderPath).map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
+        if (folderPath.startsWith("/")) {
+            val normalized = if (folderPath == "/") "" else folderPath.trimEnd('/')
+            val escaped = escapeSqlLike(normalized)
+            songDao.observeSongsByFolderPrefix(escaped)
+                .map { list -> list.map { it.toDomain() } }
+                .flowOn(dispatchers.default)
+        } else {
+            songDao.observeAllByTitleAsc()
+                .map { entities ->
+                    entities.filter { !it.filePath.startsWith("/") && extractFolderKey(it) == folderPath }
+                        .map { it.toDomain() }
+                }
+                .flowOn(dispatchers.default)
+        }
+
+    private fun extractFolderKey(entity: SongEntity): String {
+        val p = entity.filePath
+        if (p.startsWith("/")) {
+            return p.substringBeforeLast('/', "/").ifBlank { "/" }
+        }
+        val decodedUri = Uri.decode(entity.contentUri)
+        return decodedUri.substringBeforeLast('/', decodedUri)
+    }
+
+    private fun escapeSqlLike(value: String): String =
+        value
+            .replace("!", "!!")
+            .replace("%", "!%")
+            .replace("_", "!_")
 
     override fun observeScanProgress(): Flow<ScanProgress> = _scanProgress.asStateFlow()
 
@@ -210,7 +238,7 @@ class LibraryRepositoryImpl @Inject constructor(
             topAlbums = topAlbums,
             topSongs = topSongs,
         )
-    }
+    }.flowOn(dispatchers.default)
 
     override fun observeSongById(songId: Long): Flow<Song?> =
         songDao.observeById(songId).map { it?.toDomain() }.flowOn(dispatchers.default)

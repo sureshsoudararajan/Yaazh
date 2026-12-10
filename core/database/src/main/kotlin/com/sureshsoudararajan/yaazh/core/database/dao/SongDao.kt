@@ -95,8 +95,15 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE LOWER(genre) = LOWER(:genre) ORDER BY title COLLATE NOCASE ASC")
     fun observeSongsByGenre(genre: String): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM songs WHERE file_path LIKE :folderPrefix || '%' ORDER BY title COLLATE NOCASE ASC")
-    fun observeSongsByFolderPrefix(folderPrefix: String): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE file_path LIKE :escapedFolderPrefix || '/%' ESCAPE '!'
+          AND file_path NOT LIKE :escapedFolderPrefix || '/%/%' ESCAPE '!'
+        ORDER BY title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsByFolderPrefix(escapedFolderPrefix: String): Flow<List<SongEntity>>
 
     @Query(
         """
