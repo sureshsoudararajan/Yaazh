@@ -481,14 +481,6 @@ fun NowPlayingRoute(
             onDismiss = { showVisualStyleSheet = false },
         )
     }
-
-    state.metadataDraft?.let { draft ->
-        MetadataEditorDialog(
-            initial = draft,
-            onDismiss = viewModel::dismissMetadataEditor,
-            onConfirmSave = viewModel::commitMetadataEdit,
-        )
-    }
 }
 
 @Composable
