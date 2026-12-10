@@ -107,11 +107,13 @@ interface SongDao {
 
     @Query(
         """
-        SELECT album_id, album, COALESCE(NULLIF(album_artist, ''), artist) AS artist, artist_id,
+        SELECT album_id, MAX(album) AS album,
+               COALESCE(NULLIF(MAX(album_artist), ''), MAX(artist)) AS artist,
+               MAX(artist_id) AS artist_id,
                MAX(year) AS year, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms,
                MAX(artwork_uri) AS artwork_uri
         FROM songs
-        GROUP BY album_id, album
+        GROUP BY album_id, album COLLATE NOCASE
         ORDER BY album COLLATE NOCASE ASC
         """
     )
@@ -119,12 +121,14 @@ interface SongDao {
 
     @Query(
         """
-        SELECT album_id, album, COALESCE(NULLIF(album_artist, ''), artist) AS artist, artist_id,
+        SELECT album_id, MAX(album) AS album,
+               COALESCE(NULLIF(MAX(album_artist), ''), MAX(artist)) AS artist,
+               MAX(artist_id) AS artist_id,
                MAX(year) AS year, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms,
                MAX(artwork_uri) AS artwork_uri
         FROM songs
         WHERE artist_id = :artistId
-        GROUP BY album_id, album
+        GROUP BY album_id, album COLLATE NOCASE
         ORDER BY year DESC, album COLLATE NOCASE ASC
         """
     )
@@ -132,10 +136,10 @@ interface SongDao {
 
     @Query(
         """
-        SELECT artist_id, artist, COUNT(DISTINCT album_id) AS album_count,
+        SELECT artist_id, MAX(artist) AS artist, COUNT(DISTINCT album_id) AS album_count,
                COUNT(*) AS song_count, MAX(artwork_uri) AS artwork_uri
         FROM songs
-        GROUP BY artist_id, artist
+        GROUP BY artist_id, artist COLLATE NOCASE
         ORDER BY artist COLLATE NOCASE ASC
         """
     )
@@ -143,10 +147,10 @@ interface SongDao {
 
     @Query(
         """
-        SELECT genre, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms
+        SELECT MAX(genre) AS genre, COUNT(*) AS song_count, SUM(duration_ms) AS total_duration_ms
         FROM songs
         WHERE genre != ''
-        GROUP BY genre
+        GROUP BY genre COLLATE NOCASE
         ORDER BY genre COLLATE NOCASE ASC
         """
     )

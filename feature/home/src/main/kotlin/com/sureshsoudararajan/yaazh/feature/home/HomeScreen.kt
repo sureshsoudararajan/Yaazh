@@ -454,7 +454,7 @@ private fun AlbumCarouselSection(title: String, albums: List<Album>, onClick: (A
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(albums, key = { it.id }) { album ->
+            items(albums, key = { "${it.id}_${it.name}" }) { album ->
                 Column(
                     modifier = Modifier
                         .width(124.dp)
@@ -478,7 +478,7 @@ private fun ArtistCarouselSection(title: String, artists: List<Artist>, onClick:
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(artists, key = { it.id }) { artist ->
+            items(artists, key = { "${it.id}_${it.name}" }) { artist ->
                 Card(
                     modifier = Modifier
                         .width(114.dp)

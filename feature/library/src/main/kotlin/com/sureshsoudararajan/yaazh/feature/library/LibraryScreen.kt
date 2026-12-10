@@ -466,7 +466,7 @@ fun LibraryRoute(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    items(state.drillDownAlbums, key = { it.id }) { album ->
+                                    items(state.drillDownAlbums, key = { "${it.id}_${it.name}" }) { album ->
                                         Column(
                                             modifier = Modifier
                                                 .width(120.dp)
@@ -539,7 +539,7 @@ fun LibraryRoute(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(state.albums, key = { it.id }) { album ->
+                                items(state.albums, key = { "${it.id}_${it.name}" }) { album ->
                                     Card(
                                         modifier = Modifier.clickable {
                                             viewModel.openDrillDown(LibraryDrillDown.AlbumSongs(album))
@@ -566,7 +566,7 @@ fun LibraryRoute(
                             )
                         } else {
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                                items(state.artists, key = { it.id }) { artist ->
+                                items(state.artists, key = { "${it.id}_${it.name}" }) { artist ->
                                     ListItem(
                                         headlineContent = { Text(artist.name) },
                                         supportingContent = { Text("${artist.albumCount} albums • ${artist.songCount} songs") },
