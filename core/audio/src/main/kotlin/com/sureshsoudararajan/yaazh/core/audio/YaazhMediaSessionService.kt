@@ -33,6 +33,7 @@ class YaazhMediaSessionService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        playbackController.onServiceCreated()
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setNotificationId(NOTIFICATION_ID)
             .setChannelId(CHANNEL_ID)
@@ -81,6 +82,7 @@ class YaazhMediaSessionService : MediaLibraryService() {
             session.release()
         }
         mediaLibrarySession = null
+        playbackController.onServiceDestroyed()
         super.onDestroy()
     }
 

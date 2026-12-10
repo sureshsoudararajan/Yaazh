@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -79,6 +80,7 @@ class PlaybackController @Inject constructor(
     }
 
     private var player: ExoPlayer? = null
+    @Volatile
     private var serviceStarted = false
     private var queueSongs: MutableList<Song> = mutableListOf()
     private var positionTickerJob: Job? = null
@@ -524,13 +526,27 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun onServiceCreated() {
+        serviceStarted = true
+    }
+
+    fun onServiceDestroyed() {
+        serviceStarted = false
+    }
+
     private fun ensureServiceStarted() {
         if (serviceStarted) return
-        runCatching {
-            val intent = Intent(context, YaazhMediaSessionService::class.java)
+        val intent = Intent(context, YaazhMediaSessionService::class.java)
+        val started = runCatching {
             context.startService(intent)
-            serviceStarted = true
+            true
+        }.getOrElse {
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            }.getOrDefault(false)
         }
+        serviceStarted = started
     }
 
     private fun applyReplayGainForCurrentSong() {
