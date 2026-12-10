@@ -356,8 +356,11 @@ class MusicLibraryScanner @Inject constructor(
         val artDir = File(context.filesDir, "artwork").apply { mkdirs() }
         val key = sha256Short(contentUri)
         val file = File(artDir, "$key.jpg")
-        if (!file.exists()) {
+        val tmp = File(artDir, ".$key.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(file)) {
             file.writeBytes(bytes)
+            tmp.delete()
         }
         Uri.fromFile(file).toString()
     }.getOrNull()
