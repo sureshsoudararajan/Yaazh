@@ -82,9 +82,11 @@ fun SupportDeveloperCard(
         if (upiId.isBlank()) {
             null
         } else {
-            QrCodeGenerator.encodeUtf8(
-                QrCodeGenerator.buildUpiPaymentUri(upiId, ProjectMetadata.DEVELOPER_NAME),
-            )
+            runCatching {
+                QrCodeGenerator.encodeUtf8(
+                    QrCodeGenerator.buildUpiPaymentUri(upiId, ProjectMetadata.DEVELOPER_NAME),
+                )
+            }.getOrNull()
         }
     }
 
