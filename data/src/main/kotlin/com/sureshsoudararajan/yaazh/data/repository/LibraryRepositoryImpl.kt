@@ -526,7 +526,9 @@ class LibraryRepositoryImpl @Inject constructor(
         }
 
         if (successfullyRemovedIds.isNotEmpty()) {
-            songDao.deleteByIds(successfullyRemovedIds)
+            successfullyRemovedIds.chunked(500).forEach { chunk ->
+                songDao.deleteByIds(chunk)
+            }
         }
 
         if (pendingMediaStoreUris.isNotEmpty()) {
