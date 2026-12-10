@@ -394,6 +394,7 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun recordPlayback(songId: Long, listenedMs: Long) = withContext(dispatchers.io) {
+        if (songId <= 0L || songDao.getById(songId) == null) return@withContext
         val now = System.currentTimeMillis()
         songStatsDao.incrementPlayCount(songId, now)
         historyMutex.withLock {
@@ -410,7 +411,7 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun addListeningTime(songId: Long, deltaMs: Long) = withContext(dispatchers.io) {
-        if (songId <= 0L || deltaMs <= 0L) return@withContext
+        if (songId <= 0L || deltaMs <= 0L || songDao.getById(songId) == null) return@withContext
         historyMutex.withLock {
             if (lastHistoryRowId > 0L && lastHistorySongId == songId) {
                 playbackHistoryDao.addListeningTime(lastHistoryRowId, deltaMs)

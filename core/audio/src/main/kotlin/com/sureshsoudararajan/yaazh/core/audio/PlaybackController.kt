@@ -668,8 +668,9 @@ class PlaybackController @Inject constructor(
     fun playExternalUri(uriString: String, displayTitle: String? = null) {
         val uri = uriString.toUri()
         val format = AudioFormatDetector.detect(headerBytes = null, mimeType = null, fileNameOrPath = uriString)
+        val syntheticId = -((uriString.hashCode().toLong() and 0x7FFF_FFFFL).coerceAtLeast(1L))
         val song = Song(
-            id = -uriString.hashCode().toLong(),
+            id = syntheticId,
             title = displayTitle ?: uri.lastPathSegment ?: "Audio Track",
             artist = "External File",
             album = "",
