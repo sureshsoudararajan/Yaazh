@@ -215,25 +215,33 @@ class MetadataRepositoryImpl @Inject constructor(
 }
 
 /**
- * Pure Kotlin ID3v2.3 tag writer supporting UTF-16 text frames, USLT lyrics, and APIC artwork
- * while preserving the underlying MPEG audio stream intact.
+ * Pure Kotlin ID3v2.4 tag writer supporting UTF-8 text frames, USLT lyrics, and APIC artwork
+ * while preserving existing unedited frames (e.g. APIC, TXXX, COMM) and the MPEG audio stream.
  */
 object Id3v2TagWriter {
+    private val REPLACED_FRAME_IDS = setOf(
+        "TIT2", "TPE1", "TALB", "TPE2", "TCON", "TDRC", "TYER", "TRCK", "TPOS", "TCOM",
+    )
+
     fun rewriteMp3WithId3v2(mp3Bytes: ByteArray, req: MetadataEditRequest): ByteArray {
         val audioOffset = findAudioStartOffset(mp3Bytes)
+        val preservedFrames = extractPreservedFrames(mp3Bytes, req)
         val frames = ByteArrayOutputStream()
+
+        fun writeFrame(id: String, body: ByteArray) {
+            frames.write(id.toByteArray(Charsets.US_ASCII))
+            frames.write(toSyncSafeInt(body.size))
+            frames.write(0)
+            frames.write(0)
+            frames.write(body)
+        }
 
         fun writeTextFrame(id: String, value: String) {
             if (value.isBlank()) return
             val payload = ByteArrayOutputStream()
             payload.write(0x03) // UTF-8 encoding (ID3v2.4)
             payload.write(value.toByteArray(Charsets.UTF_8))
-            val body = payload.toByteArray()
-            frames.write(id.toByteArray(Charsets.US_ASCII))
-            frames.write(toSyncSafeInt(body.size))
-            frames.write(0)
-            frames.write(0)
-            frames.write(body)
+            writeFrame(id, payload.toByteArray())
         }
 
         writeTextFrame("TIT2", req.title)
@@ -252,28 +260,23 @@ object Id3v2TagWriter {
             body.write("eng".toByteArray(Charsets.US_ASCII))
             body.write(0) // content descriptor empty + NUL
             body.write(req.lyrics!!.toByteArray(Charsets.UTF_8))
-            val b = body.toByteArray()
-            frames.write("USLT".toByteArray(Charsets.US_ASCII))
-            frames.write(toSyncSafeInt(b.size))
-            frames.write(0)
-            frames.write(0)
-            frames.write(b)
+            writeFrame("USLT", body.toByteArray())
         }
 
-        if (!req.removeArtwork && req.newArtworkBytes != null && req.newArtworkBytes!!.isNotEmpty()) {
+        val newArt = req.newArtworkBytes
+        if (!req.removeArtwork && newArt != null && newArt.isNotEmpty()) {
             val body = ByteArrayOutputStream()
             body.write(0x03) // UTF-8
-            body.write("image/jpeg".toByteArray(Charsets.US_ASCII))
+            body.write(detectImageMimeType(newArt).toByteArray(Charsets.US_ASCII))
             body.write(0)
             body.write(0x03) // Cover (front)
             body.write(0) // empty description
-            body.write(req.newArtworkBytes!!)
-            val b = body.toByteArray()
-            frames.write("APIC".toByteArray(Charsets.US_ASCII))
-            frames.write(toSyncSafeInt(b.size))
-            frames.write(0)
-            frames.write(0)
-            frames.write(b)
+            body.write(newArt)
+            writeFrame("APIC", body.toByteArray())
+        }
+
+        for ((id, body) in preservedFrames) {
+            writeFrame(id, body)
         }
 
         val frameBytes = frames.toByteArray()
@@ -288,16 +291,90 @@ object Id3v2TagWriter {
         return out.toByteArray()
     }
 
+    private fun extractPreservedFrames(bytes: ByteArray, req: MetadataEditRequest): List<Pair<String, ByteArray>> {
+        if (!hasId3Header(bytes)) return emptyList()
+        val majorVersion = bytes[3].toInt() and 0xFF
+        if (majorVersion != 3 && majorVersion != 4) return emptyList()
+        val flags = bytes[5].toInt() and 0xFF
+        if ((flags and 0x80) != 0) return emptyList() // Skip whole-tag unsynced streams
+
+        val tagSize = readSyncSafeInt(bytes, 6)
+        val tagEnd = (10 + tagSize).coerceAtMost(bytes.size)
+        var pos = 10
+
+        // Skip extended header if present (v2.3 size excludes the 4 size bytes; v2.4 includes them)
+        if ((flags and 0x40) != 0 && pos + 4 <= tagEnd) {
+            val extSize = if (majorVersion == 4) {
+                readSyncSafeInt(bytes, pos)
+            } else {
+                4 + readBigEndianInt(bytes, pos)
+            }
+            if (extSize > 0 && pos + extSize <= tagEnd) {
+                pos += extSize
+            } else {
+                return emptyList()
+            }
+        }
+
+        val replaceArt = req.removeArtwork || (req.newArtworkBytes != null && req.newArtworkBytes!!.isNotEmpty())
+        val replaceLyrics = req.lyrics != null
+        val preserved = mutableListOf<Pair<String, ByteArray>>()
+
+        while (pos + 10 <= tagEnd) {
+            if (bytes[pos] == 0.toByte()) break
+            val frameId = String(bytes, pos, 4, Charsets.US_ASCII)
+            if (!frameId.all { it in 'A'..'Z' || it in '0'..'9' }) break
+
+            val frameSize = if (majorVersion == 4) {
+                readSyncSafeInt(bytes, pos + 4)
+            } else {
+                readBigEndianInt(bytes, pos + 4)
+            }
+            val frameFlags0 = bytes[pos + 8].toInt() and 0xFF
+            val frameFlags1 = bytes[pos + 9].toInt() and 0xFF
+            pos += 10
+            if (frameSize <= 0 || pos + frameSize > tagEnd) break
+
+            val hasNonZeroFlags = frameFlags0 != 0 || frameFlags1 != 0
+            val shouldDrop = frameId in REPLACED_FRAME_IDS ||
+                (frameId == "USLT" && replaceLyrics) ||
+                (frameId == "APIC" && replaceArt)
+            if (!shouldDrop && !hasNonZeroFlags) {
+                preserved += frameId to bytes.copyOfRange(pos, pos + frameSize)
+            }
+            pos += frameSize
+        }
+        return preserved
+    }
+
+    private fun hasId3Header(bytes: ByteArray): Boolean =
+        bytes.size >= 10 &&
+            bytes[0] == 'I'.code.toByte() &&
+            bytes[1] == 'D'.code.toByte() &&
+            bytes[2] == '3'.code.toByte()
+
     private fun findAudioStartOffset(bytes: ByteArray): Int {
-        if (bytes.size >= 10 && bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte()) {
-            val size = ((bytes[6].toInt() and 0x7F) shl 21) or
-                ((bytes[7].toInt() and 0x7F) shl 14) or
-                ((bytes[8].toInt() and 0x7F) shl 7) or
-                (bytes[9].toInt() and 0x7F)
-            return (10 + size).coerceAtMost(bytes.size)
+        if (hasId3Header(bytes)) {
+            val majorVersion = bytes[3].toInt() and 0xFF
+            val flags = bytes[5].toInt() and 0xFF
+            val size = readSyncSafeInt(bytes, 6)
+            val footerBytes = if (majorVersion >= 4 && (flags and 0x10) != 0) 10 else 0
+            return (10 + size + footerBytes).coerceAtMost(bytes.size)
         }
         return 0
     }
+
+    private fun readSyncSafeInt(bytes: ByteArray, offset: Int): Int =
+        ((bytes[offset].toInt() and 0x7F) shl 21) or
+            ((bytes[offset + 1].toInt() and 0x7F) shl 14) or
+            ((bytes[offset + 2].toInt() and 0x7F) shl 7) or
+            (bytes[offset + 3].toInt() and 0x7F)
+
+    private fun readBigEndianInt(bytes: ByteArray, offset: Int): Int =
+        ((bytes[offset].toInt() and 0xFF) shl 24) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
+            (bytes[offset + 3].toInt() and 0xFF)
 
     private fun toSyncSafeInt(value: Int): ByteArray = byteArrayOf(
         ((value shr 21) and 0x7F).toByte(),
@@ -307,10 +384,34 @@ object Id3v2TagWriter {
     )
 }
 
+internal fun detectImageMimeType(bytes: ByteArray): String = when {
+    bytes.size >= 8 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 'P'.code.toByte() &&
+        bytes[2] == 'N'.code.toByte() &&
+        bytes[3] == 'G'.code.toByte() -> "image/png"
+    bytes.size >= 12 &&
+        bytes[0] == 'R'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == 'F'.code.toByte() &&
+        bytes[8] == 'W'.code.toByte() &&
+        bytes[9] == 'E'.code.toByte() &&
+        bytes[10] == 'B'.code.toByte() &&
+        bytes[11] == 'P'.code.toByte() -> "image/webp"
+    else -> "image/jpeg"
+}
+
 /**
- * Pure Kotlin FLAC Vorbis Comment writer preserving STREAMINFO & audio frames cleanly.
+ * Pure Kotlin FLAC Vorbis Comment writer preserving STREAMINFO, existing custom comments
+ * (e.g. REPLAYGAIN_*, ISRC), and audio frames cleanly.
  */
 object FlacTagWriter {
+    private val REPLACED_VORBIS_KEYS = setOf(
+        "TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "GENRE", "DATE", "YEAR",
+        "TRACKNUMBER", "DISCNUMBER", "COMPOSER",
+    )
+
     fun rewriteFlacVorbisComments(flacBytes: ByteArray, req: MetadataEditRequest): ByteArray {
         if (flacBytes.size < 8 ||
             flacBytes[0] != 'f'.code.toByte() ||
@@ -322,6 +423,8 @@ object FlacTagWriter {
         }
 
         val preservedBlocks = mutableListOf<Pair<Int, ByteArray>>()
+        var existingVorbisBlock: ByteArray? = null
+        val replacePicture = req.removeArtwork || (req.newArtworkBytes != null && req.newArtworkBytes!!.isNotEmpty())
         var offset = 4
         var isLast = false
         while (!isLast && offset + 4 <= flacBytes.size) {
@@ -335,11 +438,20 @@ object FlacTagWriter {
             if (offset + length > flacBytes.size) return flacBytes
             val payload = flacBytes.copyOfRange(offset, offset + length)
             offset += length
-            val dropPicture = req.removeArtwork || (req.newArtworkBytes != null)
-            if (blockType != 4 && !(dropPicture && blockType == 6)) {
+            if (blockType == 4) {
+                existingVorbisBlock = payload
+            } else if (!(replacePicture && blockType == 6)) {
                 preservedBlocks += blockType to payload
             }
         }
+
+        val replaceLyrics = req.lyrics != null
+        val customComments = existingVorbisBlock?.let { payload ->
+            parseVorbisComments(payload).filter { entry ->
+                val key = entry.substringBefore('=').uppercase()
+                key !in REPLACED_VORBIS_KEYS && !(replaceLyrics && (key == "LYRICS" || key == "UNSYNCEDLYRICS"))
+            }
+        }.orEmpty()
 
         val comments = buildList {
             if (req.title.isNotBlank()) add("TITLE=${req.title}")
@@ -352,11 +464,13 @@ object FlacTagWriter {
             if (req.discNumber > 0) add("DISCNUMBER=${req.discNumber}")
             if (req.composer.isNotBlank()) add("COMPOSER=${req.composer}")
             if (!req.lyrics.isNullOrBlank()) add("LYRICS=${req.lyrics}")
+            addAll(customComments)
         }
         preservedBlocks += 4 to encodeVorbisCommentBlock(comments)
 
-        if (!req.removeArtwork && req.newArtworkBytes != null && req.newArtworkBytes!!.isNotEmpty()) {
-            preservedBlocks += 6 to encodePictureBlock(req.newArtworkBytes!!)
+        val newArt = req.newArtworkBytes
+        if (!req.removeArtwork && newArt != null && newArt.isNotEmpty()) {
+            preservedBlocks += 6 to encodePictureBlock(newArt)
         }
 
         val out = ByteArrayOutputStream(flacBytes.size + 4096)
@@ -371,6 +485,26 @@ object FlacTagWriter {
         }
         out.write(flacBytes, offset, flacBytes.size - offset)
         return out.toByteArray()
+    }
+
+    private fun parseVorbisComments(payload: ByteArray): List<String> {
+        if (payload.size < 8) return emptyList()
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+        val vendorLen = buf.getInt()
+        if (vendorLen < 0 || 4L + vendorLen + 4L > payload.size) return emptyList()
+        buf.position(4 + vendorLen)
+        val count = buf.getInt()
+        if (count <= 0) return emptyList()
+        val result = ArrayList<String>(count.coerceAtMost(256))
+        repeat(count) {
+            if (buf.remaining() < 4) return result
+            val len = buf.getInt()
+            if (len < 0 || len > buf.remaining()) return result
+            val entryBytes = ByteArray(len)
+            buf.get(entryBytes)
+            result += String(entryBytes, Charsets.UTF_8)
+        }
+        return result
     }
 
     private fun encodeVorbisCommentBlock(comments: List<String>): ByteArray {
@@ -401,7 +535,7 @@ object FlacTagWriter {
             buf.putInt(v)
             out.write(buf.array())
         }
-        val mime = "image/jpeg".toByteArray(Charsets.US_ASCII)
+        val mime = detectImageMimeType(imageBytes).toByteArray(Charsets.US_ASCII)
         writeInt(3) // Front cover
         writeInt(mime.size)
         out.write(mime)
