@@ -113,12 +113,7 @@ class YaazhMediaSessionService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            val player = session.player
-            val count = player.mediaItemCount
-            val safeSize = pageSize.coerceIn(1, 100)
-            val from = (page.coerceAtLeast(0) * safeSize).coerceAtMost(count)
-            val to = (from + safeSize).coerceAtMost(count)
-            val pageItems = (from until to).map { idx -> player.getMediaItemAt(idx) }
+            val pageItems = playbackController.getQueueChildrenPage(page, pageSize)
             return Futures.immediateFuture(
                 LibraryResult.ofItemList(ImmutableList.copyOf(pageItems), params),
             )
