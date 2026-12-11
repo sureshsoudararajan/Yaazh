@@ -107,7 +107,7 @@ jobs:
           done
 
       - name: Run unit tests & lint before release
-        run: ./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug --no-daemon --max-workers=2
+        run: ./gradlew test lintDebug :app:lintFdroidDebug :app:lintFullDebug --no-daemon --max-workers=2
 
       - name: Build signed multi-architecture + universal release APKs and single debug APK
         env:

@@ -71,7 +71,7 @@ jobs:
           done
 
       - name: Run Unit Tests & Android Lint
-        run: ./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug --no-daemon --max-workers=2
+        run: ./gradlew test lintDebug :app:lintFdroidDebug :app:lintFullDebug --no-daemon --max-workers=2
 
       - name: Upload test and lint reports
         if: always()
