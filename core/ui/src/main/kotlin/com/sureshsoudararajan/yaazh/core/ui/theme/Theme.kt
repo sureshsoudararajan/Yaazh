@@ -105,11 +105,7 @@ fun YaazhTheme(
         )
     } else {
         preferences.customBackgroundArgb?.let { customBgArgb ->
-            val customBg = Color(customBgArgb)
-            colorScheme = colorScheme.copy(
-                background = customBg,
-                surface = customBg,
-            )
+            colorScheme = applyCustomBackground(colorScheme, customBgArgb)
         }
     }
 
@@ -219,4 +215,43 @@ private fun darken(color: Color, factor: Float): Color {
         blue = color.blue * f,
         alpha = 1f,
     )
+}
+
+internal fun applyCustomBackground(
+    colorScheme: ColorScheme,
+    customBackgroundArgb: Long,
+): ColorScheme {
+    val customBg = Color(customBackgroundArgb)
+    val isLight = customBg.luminance() > 0.45f
+    val onBg = if (isLight) Color(0xFF14151A) else Color(0xFFF5F5F7)
+    val onVariant = if (isLight) Color(0xFF444752) else Color(0xFFC3C6D0)
+    return if (isLight) {
+        colorScheme.copy(
+            background = customBg,
+            surface = customBg,
+            onBackground = onBg,
+            onSurface = onBg,
+            onSurfaceVariant = onVariant,
+            surfaceVariant = darken(customBg, 0.08f),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = darken(customBg, 0.03f),
+            surfaceContainer = darken(customBg, 0.06f),
+            surfaceContainerHigh = darken(customBg, 0.09f),
+            surfaceContainerHighest = darken(customBg, 0.12f),
+        )
+    } else {
+        colorScheme.copy(
+            background = customBg,
+            surface = customBg,
+            onBackground = onBg,
+            onSurface = onBg,
+            onSurfaceVariant = onVariant,
+            surfaceVariant = lighten(customBg, 0.10f),
+            surfaceContainerLowest = darken(customBg, 0.2f),
+            surfaceContainerLow = lighten(customBg, 0.04f),
+            surfaceContainer = lighten(customBg, 0.07f),
+            surfaceContainerHigh = lighten(customBg, 0.11f),
+            surfaceContainerHighest = lighten(customBg, 0.15f),
+        )
+    }
 }
