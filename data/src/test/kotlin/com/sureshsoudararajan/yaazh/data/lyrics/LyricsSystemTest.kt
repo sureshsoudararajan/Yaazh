@@ -561,6 +561,95 @@ class LyricsSystemTest {
         assertEquals("Lyrics for Song Two", entry2.lines.single().text)
     }
 
+    @Test
+    fun `parseMp4Lyrics skips large mdat before moov to read trailing ©lyr atom`() {
+        val ftyp = ByteArrayOutputStream().apply {
+            writeIntBE(16)
+            write("ftyp".toByteArray(Charsets.US_ASCII))
+            write("M4A ".toByteArray(Charsets.US_ASCII))
+            writeIntBE(0)
+        }.toByteArray()
+        val mdatPayloadSize = 5L * 1024L * 1024L
+        val mdatHeader = ByteArrayOutputStream().apply {
+            writeIntBE((8 + mdatPayloadSize).toInt())
+            write("mdat".toByteArray(Charsets.US_ASCII))
+        }.toByteArray()
+        val lyrBox = buildMp4WithLyrics("[00:08.50]Trailing Moov Line")
+        val ilstBox = ByteArrayOutputStream().apply {
+            writeIntBE(8 + lyrBox.size)
+            write("ilst".toByteArray(Charsets.US_ASCII))
+            write(lyrBox)
+        }.toByteArray()
+        val metaBox = ByteArrayOutputStream().apply {
+            writeIntBE(12 + ilstBox.size)
+            write("meta".toByteArray(Charsets.US_ASCII))
+            writeIntBE(0) // FullBox version + flags
+            write(ilstBox)
+        }.toByteArray()
+        val udtaBox = ByteArrayOutputStream().apply {
+            writeIntBE(8 + metaBox.size)
+            write("udta".toByteArray(Charsets.US_ASCII))
+            write(metaBox)
+        }.toByteArray()
+        val moovBox = ByteArrayOutputStream().apply {
+            writeIntBE(8 + udtaBox.size)
+            write("moov".toByteArray(Charsets.US_ASCII))
+            write(udtaBox)
+        }.toByteArray()
+
+        val fakeLargeMdatStream = object : java.io.InputStream() {
+            private var pos = 0L
+            private val mdatStart = ftyp.size.toLong() + mdatHeader.size.toLong()
+            private val mdatEnd = mdatStart + mdatPayloadSize
+            private val totalLen = mdatEnd + moovBox.size.toLong()
+
+            override fun read(): Int {
+                val b = ByteArray(1)
+                return if (read(b, 0, 1) == 1) (b[0].toInt() and 0xFF) else -1
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos >= totalLen || len == 0) return -1
+                val result = when {
+                    pos < ftyp.size -> {
+                        val n = minOf(len, ftyp.size - pos.toInt())
+                        System.arraycopy(ftyp, pos.toInt(), b, off, n)
+                        n
+                    }
+                    pos < mdatStart -> {
+                        val rel = (pos - ftyp.size).toInt()
+                        val n = minOf(len, mdatHeader.size - rel)
+                        System.arraycopy(mdatHeader, rel, b, off, n)
+                        n
+                    }
+                    pos < mdatEnd -> {
+                        val n = minOf(len.toLong(), mdatEnd - pos).toInt()
+                        java.util.Arrays.fill(b, off, off + n, 0.toByte())
+                        n
+                    }
+                    else -> {
+                        val rel = (pos - mdatEnd).toInt()
+                        val n = minOf(len, moovBox.size - rel)
+                        System.arraycopy(moovBox, rel, b, off, n)
+                        n
+                    }
+                }
+                pos += result
+                return result
+            }
+
+            override fun skip(n: Long): Long {
+                if (n <= 0L || pos >= totalLen) return 0L
+                val actual = minOf(n, totalLen - pos)
+                pos += actual
+                return actual
+            }
+        }
+
+        val parsed = EmbeddedLyricsReader.parseMp4Lyrics(fakeLargeMdatStream)
+        assertEquals("[00:08.50]Trailing Moov Line", parsed)
+    }
+
     // -------------------------------------------------------------------------
     // Helpers & Fakes
     // -------------------------------------------------------------------------
