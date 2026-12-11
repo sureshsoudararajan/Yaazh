@@ -342,8 +342,11 @@ class YaazhPreferencesDataSource @Inject constructor(
         dataStore.edit { it[Keys.EXCLUDED_FOLDERS] = folders }
     }
 
-    suspend fun setSafTreeUris(uris: Set<String>) {
-        dataStore.edit { it[Keys.SAF_TREE_URIS] = uris }
+    suspend fun updateSafTreeUris(transform: (Set<String>) -> Set<String>) {
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.SAF_TREE_URIS].orEmpty()
+            prefs[Keys.SAF_TREE_URIS] = transform(current)
+        }
     }
 
     suspend fun setSongSortOrder(sortOrder: SortOrder) {

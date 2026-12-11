@@ -386,34 +386,28 @@ class LibraryRepositoryImpl @Inject constructor(
 
                 combined.forEachIndexed { idx, candidate ->
                     val existing = existingByUri[candidate.contentUri]
-                    val unchanged = existing != null &&
-                        !forceRebuild &&
-                        existing.dateModifiedSec == candidate.dateModifiedSec &&
-                        existing.fileSizeBytes == candidate.fileSizeBytes
-
-                    if (!unchanged) {
-                        val enriched = scanner.enrichCandidate(candidate, existing)
-                        if (existing != null) {
-                            pendingUpdates += enriched
-                        } else {
-                            pendingInserts += enriched
+                    when {
+                        existing == null ||
+                            forceRebuild ||
+                            existing.dateModifiedSec != candidate.dateModifiedSec ||
+                            existing.fileSizeBytes != candidate.fileSizeBytes -> {
+                            val enriched = scanner.enrichCandidate(candidate, existing)
+                            if (existing != null) {
+                                pendingUpdates += enriched
+                            } else {
+                                pendingInserts += enriched
+                            }
                         }
-                        if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
-                            songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                            pendingInserts.clear()
-                            pendingUpdates.clear()
-                        }
-                    } else if (existing != null &&
                         existing.artworkUri?.startsWith("content://media/external/audio/albumart/") == true &&
-                        existing.artworkUri != candidate.artworkUri
-                    ) {
-                        // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
-                        pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
-                        if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
-                            songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                            pendingInserts.clear()
-                            pendingUpdates.clear()
+                            existing.artworkUri != candidate.artworkUri -> {
+                            // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
+                            pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
                         }
+                    }
+                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
+                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                        pendingInserts.clear()
+                        pendingUpdates.clear()
                     }
 
                     if (idx % 10 == 0 || idx == total - 1) {
