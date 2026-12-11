@@ -53,9 +53,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sureshsoudararajan.yaazh.core.common.Formatters
 import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
 import com.sureshsoudararajan.yaazh.core.model.ProgressBarStyle
 import com.sureshsoudararajan.yaazh.core.model.Song
@@ -603,7 +610,21 @@ fun PlayerProgressBar(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(48.dp)
+            .semantics {
+                contentDescription = "Playback progress"
+                stateDescription =
+                    "${Formatters.formatDuration(positionMs)} of ${Formatters.formatDuration(durationMs)}"
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = positionMs.toFloat().coerceIn(0f, safeDuration),
+                    range = 0f..safeDuration,
+                )
+                setProgress { targetMs ->
+                    onDragStartOrChange(targetMs.coerceIn(0f, safeDuration))
+                    onDragFinished()
+                    true
+                }
+            }
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(safeDuration) {
                 detectTapGestures { offset ->

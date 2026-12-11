@@ -57,6 +57,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -1045,7 +1047,7 @@ private fun SongRow(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Lyrics,
-                                        contentDescription = "Lyrics available",
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(11.dp),
                                     )
@@ -1064,7 +1066,12 @@ private fun SongRow(
         },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleFavorite) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.semantics {
+                        stateDescription = if (song.isFavorite) "Favorite" else "Not favorite"
+                    },
+                ) {
                     Icon(
                         imageVector = if (song.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = "Favorite",

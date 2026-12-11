@@ -117,6 +117,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -589,7 +591,10 @@ private fun NowPlayingBody(
             animationsEnabled = animationsEnabled,
             modifier = Modifier
                 .fillMaxWidth(if (layout == NowPlayingLayout.STANDARD) 0.82f else 0.88f)
-                .clickable(onClick = onOpenStyleSheet),
+                .clickable(
+                    onClickLabel = "Customize player theme and artwork",
+                    onClick = onOpenStyleSheet,
+                ),
         )
 
         // Track title & specs
@@ -618,7 +623,12 @@ private fun NowPlayingBody(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onToggleFavorite) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.semantics {
+                        stateDescription = if (song.isFavorite) "Favorite" else "Not favorite"
+                    },
+                ) {
                     Icon(
                         imageVector = if (song.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = "Favorite",
@@ -696,7 +706,12 @@ private fun NowPlayingBody(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onToggleShuffle) {
+            IconButton(
+                onClick = onToggleShuffle,
+                modifier = Modifier.semantics {
+                    stateDescription = if (shuffleEnabled) "On" else "Off"
+                },
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Shuffle,
                     contentDescription = "Shuffle",
@@ -748,7 +763,16 @@ private fun NowPlayingBody(
                     modifier = Modifier.size(34.dp),
                 )
             }
-            IconButton(onClick = onCycleRepeat) {
+            IconButton(
+                onClick = onCycleRepeat,
+                modifier = Modifier.semantics {
+                    stateDescription = when (repeatMode) {
+                        RepeatMode.OFF -> "Off"
+                        RepeatMode.ALL -> "Repeat all"
+                        RepeatMode.ONE -> "Repeat one"
+                    }
+                },
+            ) {
                 val icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
                 Icon(
                     imageVector = icon,
@@ -1009,6 +1033,7 @@ private fun LyricsPanel(
 ) {
     var showEditDialog by rememberSaveable { mutableStateOf(false) }
     var showManualSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var showLyricsActionsMenu by remember { mutableStateOf(false) }
     var searchTitleInput by rememberSaveable(song.id) {
         mutableStateOf(
             song.title.takeIf { it.isNotBlank() && !it.equals("Unknown Title", true) }
@@ -1110,51 +1135,68 @@ private fun LyricsPanel(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = { onFontSizeChange(fontSizeSp - 2) },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease font size")
-                }
-                Text(text = "$fontSizeSp", style = MaterialTheme.typography.labelMedium)
-                IconButton(
-                    onClick = { onFontSizeChange(fontSizeSp + 2) },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Increase font size")
-                }
-                IconButton(
                     onClick = onRefreshLyrics,
                     enabled = !isFetchingOnline,
-                    modifier = Modifier.size(34.dp),
                 ) {
                     if (isFetchingOnline) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     } else {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh lyrics")
                     }
                 }
-                IconButton(
-                    onClick = { showManualSearchDialog = true },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search lyrics manually")
+                Box {
+                    IconButton(onClick = { showLyricsActionsMenu = true }) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Lyrics options")
+                    }
+                    DropdownMenu(
+                        expanded = showLyricsActionsMenu,
+                        onDismissRequest = { showLyricsActionsMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Search lyrics manually") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            onClick = {
+                                showLyricsActionsMenu = false
+                                showManualSearchDialog = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Import .LRC file") },
+                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                            onClick = {
+                                showLyricsActionsMenu = false
+                                lrcPicker.launch(arrayOf("*/*"))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Edit lyrics") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            onClick = {
+                                showLyricsActionsMenu = false
+                                showEditDialog = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Decrease text size ($fontSizeSp sp)") },
+                            leadingIcon = { Icon(Icons.Rounded.Remove, contentDescription = null) },
+                            enabled = fontSizeSp > 12,
+                            onClick = {
+                                showLyricsActionsMenu = false
+                                onFontSizeChange(fontSizeSp - 2)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Increase text size ($fontSizeSp sp)") },
+                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            enabled = fontSizeSp < 30,
+                            onClick = {
+                                showLyricsActionsMenu = false
+                                onFontSizeChange(fontSizeSp + 2)
+                            },
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = { lrcPicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = "Import .LRC file")
-                }
-                IconButton(
-                    onClick = { showEditDialog = true },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit lyrics")
-                }
-                IconButton(
-                    onClick = onToggleFullScreen,
-                    modifier = Modifier.size(34.dp),
-                ) {
+                IconButton(onClick = onToggleFullScreen) {
                     Icon(
                         imageVector = if (isFullScreen) Icons.Rounded.Close else Icons.Rounded.Fullscreen,
                         contentDescription = if (isFullScreen) "Exit full screen" else "Full screen lyrics",
