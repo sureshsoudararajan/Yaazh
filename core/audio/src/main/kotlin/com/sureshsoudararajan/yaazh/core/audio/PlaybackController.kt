@@ -840,9 +840,6 @@ class PlaybackController @Inject constructor(
     private fun shouldPauseOnUnplug(behavior: HeadsetBehavior): Boolean =
         behavior == HeadsetBehavior.PAUSE_ON_UNPLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
 
-    private fun shouldResumeOnPlug(behavior: HeadsetBehavior): Boolean =
-        behavior == HeadsetBehavior.RESUME_ON_PLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
-
     private fun isExternalHeadsetDevice(info: AudioDeviceInfo): Boolean = when (info.type) {
         AudioDeviceInfo.TYPE_WIRED_HEADSET,
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
@@ -870,8 +867,13 @@ class PlaybackController @Inject constructor(
                 }
                 if (newlyConnected) {
                     val p = player ?: return
-                    if (queueSongs.isNotEmpty() && !p.isPlaying && shouldResumeOnPlug(playbackPreferences.headsetBehavior)) {
-                        ensureServiceStarted()
+                    if (canAutoResumeOnHeadsetPlug(
+                            queueNotEmpty = queueSongs.isNotEmpty(),
+                            isPlaying = p.isPlaying,
+                            behavior = playbackPreferences.headsetBehavior,
+                            ensureService = ::ensureServiceStarted,
+                        )
+                    ) {
                         if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
                             p.prepare()
                         }
@@ -1413,4 +1415,17 @@ internal fun computeSkipBounds(
             canSkipNext = logicalIndex < queueSize - 1,
         )
     }
+}
+
+internal fun shouldResumeOnPlug(behavior: HeadsetBehavior): Boolean =
+    behavior == HeadsetBehavior.RESUME_ON_PLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
+
+internal fun canAutoResumeOnHeadsetPlug(
+    queueNotEmpty: Boolean,
+    isPlaying: Boolean,
+    behavior: HeadsetBehavior,
+    ensureService: () -> Boolean,
+): Boolean {
+    if (!queueNotEmpty || isPlaying || !shouldResumeOnPlug(behavior)) return false
+    return ensureService()
 }
