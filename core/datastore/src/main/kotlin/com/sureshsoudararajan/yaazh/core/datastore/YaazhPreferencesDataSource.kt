@@ -151,7 +151,7 @@ class YaazhPreferencesDataSource @Inject constructor(
             artworkShape = enumOrDefault(prefs[Keys.ARTWORK_SHAPE], ArtworkShape.ROUNDED),
             artworkPlayerStyle = enumOrDefault(prefs[Keys.ARTWORK_PLAYER_STYLE], ArtworkPlayerStyle.VINYL_ROTATING),
             progressBarStyle = enumOrDefault(prefs[Keys.PROGRESS_BAR_STYLE], ProgressBarStyle.WAVY_SQUIGGLE),
-            widgetThemeStyle = enumOrDefault(prefs[Keys.WIDGET_THEME_STYLE], WidgetThemeStyle.THEME_MATCH),
+            widgetThemeStyle = resolveWidgetThemeStyle(prefs[Keys.WIDGET_THEME_STYLE]),
             widgetShowAlbum = prefs[Keys.WIDGET_SHOW_ALBUM] ?: true,
             widgetShowPreviousButton = prefs[Keys.WIDGET_SHOW_PREV] ?: true,
             widgetCornerRadiusDp = (prefs[Keys.WIDGET_CORNER_RADIUS] ?: 20).coerceIn(4, 28),
@@ -232,7 +232,7 @@ class YaazhPreferencesDataSource @Inject constructor(
                 artworkShape = enumOrDefault(prefs[Keys.ARTWORK_SHAPE], ArtworkShape.ROUNDED),
                 artworkPlayerStyle = enumOrDefault(prefs[Keys.ARTWORK_PLAYER_STYLE], ArtworkPlayerStyle.VINYL_ROTATING),
                 progressBarStyle = enumOrDefault(prefs[Keys.PROGRESS_BAR_STYLE], ProgressBarStyle.WAVY_SQUIGGLE),
-                widgetThemeStyle = enumOrDefault(prefs[Keys.WIDGET_THEME_STYLE], WidgetThemeStyle.THEME_MATCH),
+                widgetThemeStyle = resolveWidgetThemeStyle(prefs[Keys.WIDGET_THEME_STYLE]),
                 widgetShowAlbum = prefs[Keys.WIDGET_SHOW_ALBUM] ?: true,
                 widgetShowPreviousButton = prefs[Keys.WIDGET_SHOW_PREV] ?: true,
                 widgetCornerRadiusDp = (prefs[Keys.WIDGET_CORNER_RADIUS] ?: 20).coerceIn(4, 28),
@@ -444,6 +444,11 @@ data class LastPlaybackSession(
 
 internal fun encodeQueueIds(queueIds: List<Long>): String =
     queueIds.asSequence().filter { it > 0L }.joinToString(",")
+
+internal fun resolveWidgetThemeStyle(raw: String?): WidgetThemeStyle {
+    if (raw.isNullOrBlank()) return WidgetThemeStyle.PRIMARY_TINT
+    return WidgetThemeStyle.entries.firstOrNull { it.name == raw } ?: WidgetThemeStyle.PRIMARY_TINT
+}
 
 internal fun decodeQueueIds(raw: String?): List<Long> {
     if (raw.isNullOrBlank()) return emptyList()

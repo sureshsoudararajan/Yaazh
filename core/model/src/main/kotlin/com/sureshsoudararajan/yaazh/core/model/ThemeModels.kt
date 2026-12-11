@@ -124,7 +124,7 @@ data class AppearancePreferences(
     val artworkShape: ArtworkShape = ArtworkShape.ROUNDED,
     val artworkPlayerStyle: ArtworkPlayerStyle = ArtworkPlayerStyle.VINYL_ROTATING,
     val progressBarStyle: ProgressBarStyle = ProgressBarStyle.WAVY_SQUIGGLE,
-    val widgetThemeStyle: WidgetThemeStyle = WidgetThemeStyle.THEME_MATCH,
+    val widgetThemeStyle: WidgetThemeStyle = WidgetThemeStyle.PRIMARY_TINT,
     val widgetShowAlbum: Boolean = true,
     val widgetShowPreviousButton: Boolean = true,
     val widgetCornerRadiusDp: Int = 20,

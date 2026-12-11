@@ -13,7 +13,8 @@ class ThemeModelsTest {
         val defaults = AppearancePreferences()
         assertEquals(ArtworkPlayerStyle.VINYL_ROTATING, defaults.artworkPlayerStyle)
         assertEquals(ProgressBarStyle.WAVY_SQUIGGLE, defaults.progressBarStyle)
-        assertEquals(WidgetThemeStyle.THEME_MATCH, defaults.widgetThemeStyle)
+        assertEquals(WidgetThemeStyle.PRIMARY_TINT, defaults.widgetThemeStyle)
+        assertEquals("Accent Tint", defaults.widgetThemeStyle.displayName)
         assertEquals(1, defaults.widgetTransparencyPercent)
     }
 }
