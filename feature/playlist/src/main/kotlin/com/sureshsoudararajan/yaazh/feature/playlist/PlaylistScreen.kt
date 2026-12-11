@@ -92,12 +92,19 @@ fun PlaylistRoute(
     var showSmartDialog by rememberSaveable { mutableStateOf(false) }
     var showAddSongsDialog by rememberSaveable { mutableStateOf(false) }
     var renameTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deleteTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
     var nameInput by rememberSaveable { mutableStateOf("") }
     var smartType by rememberSaveable { mutableStateOf(SmartPlaylistType.RECENTLY_ADDED) }
     var smartFilter by rememberSaveable { mutableStateOf("") }
 
     val renameTarget = remember(renameTargetId, state.playlists, state.selectedPlaylist) {
         renameTargetId?.let { id ->
+            state.selectedPlaylist?.takeIf { it.id == id }
+                ?: state.playlists.firstOrNull { it.id == id }
+        }
+    }
+    val deleteTarget = remember(deleteTargetId, state.playlists, state.selectedPlaylist) {
+        deleteTargetId?.let { id ->
             state.selectedPlaylist?.takeIf { it.id == id }
                 ?: state.playlists.firstOrNull { it.id == id }
         }
@@ -155,7 +162,7 @@ fun PlaylistRoute(
                         IconButton(onClick = { exportLauncher.launch("${selected.name}.m3u8") }) {
                             Icon(Icons.Rounded.FileUpload, contentDescription = "Export M3U8")
                         }
-                        IconButton(onClick = { viewModel.deletePlaylist(selected.id) }) {
+                        IconButton(onClick = { deleteTargetId = selected.id }) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Delete playlist")
                         }
                     },
@@ -447,6 +454,27 @@ fun PlaylistRoute(
             },
             dismissButton = {
                 TextButton(onClick = { renameTargetId = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetId = null },
+            title = { Text("Delete Playlist") },
+            text = {
+                Text("Delete \"${target.name}\"? Your audio files on device will not be removed.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deletePlaylist(target.id)
+                        deleteTargetId = null
+                    },
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetId = null }) { Text("Cancel") }
             },
         )
     }

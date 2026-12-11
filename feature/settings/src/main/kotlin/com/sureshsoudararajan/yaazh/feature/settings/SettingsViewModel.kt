@@ -323,9 +323,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun rebuildLibraryDatabase() {
+        statusMessageFlow.value = "Library database scan started"
         viewModelScope.launch {
             libraryRepository.scanLibrary(forceRebuild = true)
-            statusMessageFlow.value = "Library database scan started"
+            statusMessageFlow.value = "Library database scan completed"
         }
     }
 
