@@ -26,6 +26,10 @@ object AudioFormatDetector {
             val byExt = AudioFormat.fromExtension(ext)
             if (byExt != AudioFormat.UNKNOWN) return byExt
         }
+        // Only fall back to MP3 for bare/truncated ID3 headers once no container or hint matched.
+        if (headerBytes != null && headerBytes.size >= 3 && headerBytes.matchesAscii(0, "ID3")) {
+            return AudioFormat.MP3
+        }
         return AudioFormat.UNKNOWN
     }
 
@@ -34,13 +38,24 @@ object AudioFormatDetector {
         mimeType: String? = null,
         fileNameOrPath: String? = null,
     ): AudioFormat {
-        val buffer = ByteArray(128)
-        val read = inputStream.read(buffer)
-        val slice = if (read > 0) buffer.copyOf(read) else null
-        return detect(slice, mimeType, fileNameOrPath)
+        val initial = readUpTo(inputStream, 128)
+        if (initial.size >= 10 && initial.matchesAscii(0, "ID3")) {
+            val payloadOffset = id3v2PayloadOffset(initial)
+            if (payloadOffset in 10 until initial.size) {
+                val slice = initial.copyOfRange(payloadOffset, initial.size)
+                detectFromMagicBytes(slice, allowId3Skip = false)?.let { return it }
+            } else if (payloadOffset in initial.size..MAX_ID3_STREAM_SKIP_BYTES) {
+                val toSkip = (payloadOffset - initial.size).toLong()
+                if (skipAtMost(inputStream, toSkip) == toSkip) {
+                    val afterId3 = readUpTo(inputStream, 128)
+                    detectFromMagicBytes(afterId3, allowId3Skip = false)?.let { return it }
+                }
+            }
+        }
+        return detect(initial.takeIf { it.isNotEmpty() }, mimeType, fileNameOrPath)
     }
 
-    internal fun detectFromMagicBytes(bytes: ByteArray): AudioFormat? {
+    internal fun detectFromMagicBytes(bytes: ByteArray, allowId3Skip: Boolean = true): AudioFormat? {
         if (bytes.size >= 4) {
             if (bytes.matchesAscii(0, "fLaC")) return AudioFormat.FLAC
             if (bytes.matchesAscii(0, "MAC ")) return AudioFormat.APE
@@ -110,7 +125,14 @@ object AudioFormatDetector {
         }
 
         if (bytes.size >= 3 && bytes.matchesAscii(0, "ID3")) {
-            return AudioFormat.MP3
+            if (allowId3Skip && bytes.size >= 10) {
+                val payloadStart = id3v2PayloadOffset(bytes)
+                if (payloadStart in 10 until bytes.size) {
+                    val inner = bytes.copyOfRange(payloadStart, bytes.size)
+                    detectFromMagicBytes(inner, allowId3Skip = false)?.let { return it }
+                }
+            }
+            return null
         }
 
         // AC-3 / E-AC-3 sync word 0x0B 0x77
@@ -134,6 +156,50 @@ object AudioFormatDetector {
 
         return null
     }
+
+    private fun id3v2PayloadOffset(bytes: ByteArray): Int {
+        if (bytes.size < 10) return -1
+        val b6 = bytes[6].toInt()
+        val b7 = bytes[7].toInt()
+        val b8 = bytes[8].toInt()
+        val b9 = bytes[9].toInt()
+        if ((b6 or b7 or b8 or b9) and 0x80 != 0) return -1
+        val tagSize = ((b6 and 0x7F) shl 21) or
+            ((b7 and 0x7F) shl 14) or
+            ((b8 and 0x7F) shl 7) or
+            (b9 and 0x7F)
+        val hasFooter = (bytes[5].toInt() and 0x10) != 0
+        return 10 + tagSize + if (hasFooter) 10 else 0
+    }
+
+    private fun readUpTo(inputStream: InputStream, maxBytes: Int): ByteArray {
+        val buf = ByteArray(maxBytes)
+        var total = 0
+        while (total < maxBytes) {
+            val n = inputStream.read(buf, total, maxBytes - total)
+            if (n <= 0) break
+            total += n
+        }
+        return if (total == buf.size) buf else buf.copyOf(total)
+    }
+
+    private fun skipAtMost(inputStream: InputStream, bytes: Long): Long {
+        var remaining = bytes
+        val scratch = ByteArray(4096)
+        while (remaining > 0L) {
+            val skipped = inputStream.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val n = inputStream.read(scratch, 0, minOf(remaining, scratch.size.toLong()).toInt())
+                if (n <= 0) break
+                remaining -= n
+            }
+        }
+        return bytes - remaining
+    }
+
+    private const val MAX_ID3_STREAM_SKIP_BYTES = 16 * 1024 * 1024
 
     private fun ByteArray.matchesAscii(offset: Int, ascii: String): Boolean {
         if (offset < 0 || offset + ascii.length > size) return false

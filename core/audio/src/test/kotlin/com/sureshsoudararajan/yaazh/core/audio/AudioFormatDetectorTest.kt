@@ -42,4 +42,34 @@ class AudioFormatDetectorTest {
             AudioFormatDetector.detect(flacInFakeMp3, mimeType = "audio/mpeg", fileNameOrPath = "renamed.mp3"),
         )
     }
+
+    @Test
+    fun `detects actual audio container following an ID3v2 header`() {
+        val id3ThenFlac = byteArrayOf(
+            'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0,
+            0, 0, 0, 4, // tagSize = 4
+            'T'.code.toByte(), 'E'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte(),
+            'f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte(),
+            0, 0, 0, 0x22,
+        )
+        assertEquals(AudioFormat.FLAC, AudioFormatDetector.detect(id3ThenFlac))
+
+        val id3ThenAac = byteArrayOf(
+            'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 4, 0, 0,
+            0, 0, 0, 0,
+            0xFF.toByte(), 0xF1.toByte(), 0x50, 0x80.toByte(),
+        )
+        assertEquals(AudioFormat.AAC, AudioFormatDetector.detect(id3ThenAac, fileNameOrPath = "track.mp3"))
+
+        // Multi-KB ID3 tag followed by FLAC header inspected via detectFromStream
+        val tagSize = 2048 // synchsafe: 0x00, 0x00, 0x10, 0x00
+        val largeStreamBytes = byteArrayOf(
+            'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 4, 0, 0,
+            0, 0, 0x10, 0x00,
+        ) + ByteArray(tagSize) { 0 } + "fLaC\u0000\u0000\u0000\u0022".toByteArray()
+        assertEquals(
+            AudioFormat.FLAC,
+            AudioFormatDetector.detectFromStream(java.io.ByteArrayInputStream(largeStreamBytes)),
+        )
+    }
 }
