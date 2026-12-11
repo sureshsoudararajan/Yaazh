@@ -205,7 +205,7 @@ export RELEASE_KEY_PASSWORD="your-key-password"
 ./gradlew :app:assembleDebug --no-daemon
 ```
 
-> **Optional maintainer donation handle:** Build-time UPI QR details are intentionally not hardcoded in source control so forks never inherit an unrelated payment address. Maintainers can pass `-PyaazhDeveloperUpiId=<upi_id>` or set `YAAZH_DEVELOPER_UPI_ID` when building.
+> **Maintainer donation handle (F-Droid verified):** Official releases include maintainer Suresh Soundararajan's UPI ID (`sureshsoundararajan18@ptyes`) in `gradle.properties` (also listed in `.github/FUNDING.yml` for GitHub Sponsors). Forks or custom builds can override or clear it cleanly at build time via `-PyaazhDeveloperUpiId=...` or the `YAAZH_DEVELOPER_UPI_ID` environment variable.
 
 ---
 

@@ -41,7 +41,7 @@ Thank you for helping improve **Yaazh**! Every contribution—bug report, audio 
 ### Privacy, Licensing & Secrets Hygiene
 - Maintain **GPL-3.0-or-later** compliance ([LICENSE](LICENSE)) and **LGPL-2.1-or-later** compliance inside FFmpeg ([docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)). Never enable `--enable-gpl` or `--enable-nonfree` in `scripts/build_ffmpeg_android.sh`.
 - Preserve Yaazh's **zero-tracking privacy policy** ([PRIVACY.md](PRIVACY.md)): never add telemetry, analytics, or unrequested network calls.
-- Never commit keystores, signing passwords, `*-base64.txt` files, `signing.properties`, `keystore.properties`, or personal UPI payment handles.
+- Never commit keystores, signing passwords, `*-base64.txt` files, `signing.properties`, `keystore.properties`, or unrelated third-party payment handles (upstream's default maintainer UPI handle `sureshsoundararajan18@ptyes` is declared in `gradle.properties`).
 
 ### Pull Request Process
 1. Fork the repository and branch from `main`.

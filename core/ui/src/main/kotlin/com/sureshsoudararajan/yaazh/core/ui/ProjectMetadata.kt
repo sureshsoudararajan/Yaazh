@@ -2,9 +2,9 @@ package com.sureshsoudararajan.yaazh.core.ui
 
 /**
  * Project metadata and links for Yaazh.
- * Donation handles can be injected at build time via `-PyaazhDeveloperUpiId=...`
- * or the `YAAZH_DEVELOPER_UPI_ID` environment variable so forks do not inherit
- * another maintainer's payment address.
+ * Upstream's default maintainer UPI handle (`sureshsoundararajan18@ptyes`) lives
+ * in `gradle.properties` and can be overridden or cleared via `-PyaazhDeveloperUpiId=...`
+ * or the `YAAZH_DEVELOPER_UPI_ID` environment variable for custom/fork builds.
  */
 object ProjectMetadata {
     const val DEVELOPER_NAME = "Suresh Soundararajan"
