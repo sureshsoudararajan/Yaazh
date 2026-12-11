@@ -34,8 +34,10 @@ import com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner
 import com.sureshsoudararajan.yaazh.domain.repository.DeleteSongsResult
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,17 +68,54 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val _scanProgress = MutableStateFlow(ScanProgress())
-    private val historyMutex = Mutex()
     private val restoreMutex = Mutex()
     private val pendingAutoPlayOverride = AtomicBoolean(false)
-    private var lastHistorySongId: Long = 0L
-    private var lastHistoryRowId: Long = 0L
+    private val historyEvents = Channel<PlaybackHistoryEvent>(Channel.UNLIMITED)
+    private val historyTracker = PlaybackHistorySessionTracker(
+        songExists = { id -> songDao.getById(id) != null },
+        incrementPlayCount = { songId, now -> songStatsDao.incrementPlayCount(songId, now) },
+        insertHistory = { songId, playedAtMs, listenedMs ->
+            playbackHistoryDao.insert(
+                PlaybackHistoryEntity(
+                    songId = songId,
+                    playedAtMs = playedAtMs,
+                    durationListenedMs = listenedMs,
+                ),
+            )
+        },
+        addRowListeningTime = { rowId, deltaMs ->
+            playbackHistoryDao.addListeningTime(rowId, deltaMs)
+        },
+    )
 
     init {
+        scope.launch {
+            for (event in historyEvents) {
+                try {
+                    when (event) {
+                        is PlaybackHistoryEvent.Record ->
+                            historyTracker.recordPlayback(event.songId, event.listenedMs, event.timestampMs)
+                        is PlaybackHistoryEvent.AddTime ->
+                            historyTracker.addListeningTime(event.songId, event.deltaMs, event.timestampMs)
+                    }
+                } finally {
+                    when (event) {
+                        is PlaybackHistoryEvent.Record -> event.ack?.complete(Unit)
+                        is PlaybackHistoryEvent.AddTime -> event.ack?.complete(Unit)
+                    }
+                }
+            }
+        }
         playbackController.setPlaybackCallbacks(
             onRecorded = { song, listenedMs ->
                 if (song.id > 0L) {
-                    scope.launch { recordPlayback(song.id, listenedMs) }
+                    historyEvents.trySend(
+                        PlaybackHistoryEvent.Record(
+                            songId = song.id,
+                            listenedMs = listenedMs,
+                            timestampMs = System.currentTimeMillis(),
+                        ),
+                    )
                 }
             },
             onPositionSave = { songId, posMs, queueIds ->
@@ -88,7 +127,13 @@ class LibraryRepositoryImpl @Inject constructor(
             },
             onListeningTime = { songId, deltaMs ->
                 if (songId > 0L && deltaMs > 0L) {
-                    scope.launch { addListeningTime(songId, deltaMs) }
+                    historyEvents.trySend(
+                        PlaybackHistoryEvent.AddTime(
+                            songId = songId,
+                            deltaMs = deltaMs,
+                            timestampMs = System.currentTimeMillis(),
+                        ),
+                    )
                 }
             },
         )
@@ -413,39 +458,17 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun recordPlayback(songId: Long, listenedMs: Long) = withContext(dispatchers.io) {
-        if (songId <= 0L || songDao.getById(songId) == null) return@withContext
-        val now = System.currentTimeMillis()
-        songStatsDao.incrementPlayCount(songId, now)
-        historyMutex.withLock {
-            val rowId = playbackHistoryDao.insert(
-                PlaybackHistoryEntity(
-                    songId = songId,
-                    playedAtMs = now,
-                    durationListenedMs = listenedMs.coerceAtLeast(0L),
-                ),
-            )
-            lastHistorySongId = songId
-            lastHistoryRowId = rowId
-        }
+        if (songId <= 0L) return@withContext
+        val ack = CompletableDeferred<Unit>()
+        historyEvents.send(PlaybackHistoryEvent.Record(songId, listenedMs, System.currentTimeMillis(), ack))
+        ack.await()
     }
 
     override suspend fun addListeningTime(songId: Long, deltaMs: Long) = withContext(dispatchers.io) {
-        if (songId <= 0L || deltaMs <= 0L || songDao.getById(songId) == null) return@withContext
-        historyMutex.withLock {
-            if (lastHistoryRowId > 0L && lastHistorySongId == songId) {
-                playbackHistoryDao.addListeningTime(lastHistoryRowId, deltaMs)
-            } else {
-                val rowId = playbackHistoryDao.insert(
-                    PlaybackHistoryEntity(
-                        songId = songId,
-                        playedAtMs = System.currentTimeMillis(),
-                        durationListenedMs = deltaMs,
-                    ),
-                )
-                lastHistorySongId = songId
-                lastHistoryRowId = rowId
-            }
-        }
+        if (songId <= 0L || deltaMs <= 0L) return@withContext
+        val ack = CompletableDeferred<Unit>()
+        historyEvents.send(PlaybackHistoryEvent.AddTime(songId, deltaMs, System.currentTimeMillis(), ack))
+        ack.await()
     }
 
     override suspend fun renameSongFile(songId: Long, newFileName: String): AppResult<Song> =
@@ -628,8 +651,53 @@ class LibraryRepositoryImpl @Inject constructor(
             .map { group -> group.map { it.toDomain() } }
     }
 
+    private sealed interface PlaybackHistoryEvent {
+        data class Record(
+            val songId: Long,
+            val listenedMs: Long,
+            val timestampMs: Long,
+            val ack: CompletableDeferred<Unit>? = null,
+        ) : PlaybackHistoryEvent
+
+        data class AddTime(
+            val songId: Long,
+            val deltaMs: Long,
+            val timestampMs: Long,
+            val ack: CompletableDeferred<Unit>? = null,
+        ) : PlaybackHistoryEvent
+    }
+
     private companion object {
         const val SCAN_BATCH_SIZE = 250
+    }
+}
+
+internal class PlaybackHistorySessionTracker(
+    private val songExists: suspend (Long) -> Boolean,
+    private val incrementPlayCount: suspend (Long, Long) -> Unit,
+    private val insertHistory: suspend (songId: Long, playedAtMs: Long, listenedMs: Long) -> Long,
+    private val addRowListeningTime: suspend (rowId: Long, deltaMs: Long) -> Unit,
+) {
+    private var lastHistorySongId: Long = 0L
+    private var lastHistoryRowId: Long = 0L
+
+    suspend fun recordPlayback(songId: Long, listenedMs: Long, timestampMs: Long) {
+        if (songId <= 0L || !songExists(songId)) return
+        incrementPlayCount(songId, timestampMs)
+        val rowId = insertHistory(songId, timestampMs, listenedMs.coerceAtLeast(0L))
+        lastHistorySongId = songId
+        lastHistoryRowId = rowId
+    }
+
+    suspend fun addListeningTime(songId: Long, deltaMs: Long, timestampMs: Long) {
+        if (songId <= 0L || deltaMs <= 0L || !songExists(songId)) return
+        if (lastHistoryRowId > 0L && lastHistorySongId == songId) {
+            addRowListeningTime(lastHistoryRowId, deltaMs)
+        } else {
+            val rowId = insertHistory(songId, timestampMs, deltaMs)
+            lastHistorySongId = songId
+            lastHistoryRowId = rowId
+        }
     }
 }
 
