@@ -4,6 +4,7 @@ import android.app.RecoverableSecurityException
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.system.Os
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
@@ -26,6 +27,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
@@ -82,143 +85,342 @@ class MetadataRepositoryImpl @Inject constructor(
                 )
             }
 
-            val fileBytes = readSourceBytes(entity.contentUri, entity.filePath)
-                ?: return@withContext AppResult.Error("Cannot read audio file bytes (or file exceeds 150 MB tag editor limit).")
+            val stagedFile = File.createTempFile("yaazh_tag_", ".tmp", context.cacheDir)
+            try {
+                val input = openReadableStream(entity.contentUri, entity.filePath)
+                    ?: return@withContext AppResult.Error("Cannot open audio file for reading.")
+                val rewritten = input.use { stream ->
+                    stageAudioTagRewriteToFile(
+                        stream = stream,
+                        format = format,
+                        request = request,
+                        stagedFile = stagedFile,
+                        cacheDirUsableBytes = context.cacheDir.usableSpace,
+                    )
+                }
+                if (rewritten != null) {
+                    return@withContext AppResult.Error(rewritten)
+                }
 
-            val updatedBytes: ByteArray = when (format) {
-                AudioFormat.MP3 -> Id3v2TagWriter.rewriteMp3WithId3v2(fileBytes, request)
-                AudioFormat.FLAC -> FlacTagWriter.rewriteFlacVorbisComments(fileBytes, request)
-                else -> return@withContext AppResult.Error("Unsupported audio format: ${format.displayName}")
-            }
+                val writeError = commitStagedFile(entity.contentUri, entity.filePath, stagedFile)
+                if (writeError != null) {
+                    return@withContext AppResult.Error(writeError)
+                }
 
-            val writeError = writeTargetBytes(entity.contentUri, entity.filePath, updatedBytes, fileBytes)
-            if (writeError != null) {
-                return@withContext AppResult.Error(writeError)
-            }
+                var updatedArtUri = entity.artworkUri
+                if (request.removeArtwork) {
+                    updatedArtUri = null
+                } else if (request.newArtworkBytes != null && request.newArtworkBytes!!.isNotEmpty()) {
+                    val artDir = File(context.filesDir, "artwork").apply { mkdirs() }
+                    val artFile = File(artDir, "edited_${entity.id}_${System.currentTimeMillis()}.jpg")
+                    artFile.writeBytes(request.newArtworkBytes!!)
+                    updatedArtUri = Uri.fromFile(artFile).toString()
+                }
 
-            var updatedArtUri = entity.artworkUri
-            if (request.removeArtwork) {
-                updatedArtUri = null
-            } else if (request.newArtworkBytes != null && request.newArtworkBytes!!.isNotEmpty()) {
-                val artDir = File(context.filesDir, "artwork").apply { mkdirs() }
-                val artFile = File(artDir, "edited_${entity.id}_${System.currentTimeMillis()}.jpg")
-                artFile.writeBytes(request.newArtworkBytes!!)
-                updatedArtUri = Uri.fromFile(artFile).toString()
-            }
-
-            val updatedEntity = entity.copy(
-                title = request.title.trim(),
-                artist = request.artist.trim(),
-                album = request.album.trim(),
-                albumArtist = request.albumArtist.trim(),
-                genre = request.genre.trim(),
-                year = request.year,
-                trackNumber = request.trackNumber,
-                discNumber = request.discNumber,
-                composer = request.composer.trim(),
-                artworkUri = updatedArtUri,
-                fileSizeBytes = updatedBytes.size.toLong(),
-            )
-            songDao.update(updatedEntity)
-
-            request.lyrics?.let { lrc ->
-                lyricsDao.upsert(
-                    LyricsEntity(
-                        songId = entity.id,
-                        isSynchronized = LrcParser.parse(entity.id, lrc).isSynchronized,
-                        rawText = lrc,
-                        sourceLabel = "Embedded / Local",
-                        updatedAtMs = System.currentTimeMillis(),
-                    ),
+                val updatedEntity = entity.copy(
+                    title = request.title.trim(),
+                    artist = request.artist.trim(),
+                    album = request.album.trim(),
+                    albumArtist = request.albumArtist.trim(),
+                    genre = request.genre.trim(),
+                    year = request.year,
+                    trackNumber = request.trackNumber,
+                    discNumber = request.discNumber,
+                    composer = request.composer.trim(),
+                    artworkUri = updatedArtUri,
+                    fileSizeBytes = stagedFile.length(),
                 )
-            }
+                songDao.update(updatedEntity)
 
-            val domainSong = updatedEntity.toDomain()
-            playbackController.updateSongInQueue(domainSong)
-            AppResult.Success(domainSong)
+                request.lyrics?.let { lrc ->
+                    lyricsDao.upsert(
+                        LyricsEntity(
+                            songId = entity.id,
+                            isSynchronized = LrcParser.parse(entity.id, lrc).isSynchronized,
+                            rawText = lrc,
+                            sourceLabel = "Embedded / Local",
+                            updatedAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+
+                val domainSong = updatedEntity.toDomain()
+                playbackController.updateSongInQueue(domainSong)
+                AppResult.Success(domainSong)
+            } finally {
+                stagedFile.delete()
+            }
         }
 
-    private fun readSourceBytes(contentUri: String, filePath: String): ByteArray? = runCatching {
+    private fun openReadableStream(contentUri: String, filePath: String): InputStream? {
         if (filePath.startsWith("/") && PathValidator.isSafeLocalFile(filePath)) {
             val f = File(filePath)
             if (f.exists() && f.canRead()) {
-                if (f.length() > MAX_TAG_EDIT_BYTES) return@runCatching null
-                return@runCatching f.readBytes()
+                return f.inputStream()
             }
         }
-        val uri = contentUri.toUri()
-        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-            if (afd.length > MAX_TAG_EDIT_BYTES) return@runCatching null
-        }
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(64 * 1024)
-            var total = 0L
-            while (true) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                total += read
-                if (total > MAX_TAG_EDIT_BYTES) return@runCatching null
-                out.write(buffer, 0, read)
-            }
-            out.toByteArray()
-        }
-    }.getOrNull()
+        return context.contentResolver.openInputStream(contentUri.toUri())
+    }
 
-    private fun writeTargetBytes(
+    private fun commitStagedFile(
         contentUri: String,
         filePath: String,
-        bytes: ByteArray,
-        backupBytes: ByteArray,
+        stagedFile: File,
     ): String? {
         if (filePath.startsWith("/") && PathValidator.isSafeLocalFile(filePath)) {
-            val writtenLocally = runCatching {
-                val target = File(filePath)
-                if (target.canWrite()) {
-                    val temp = File(target.parentFile, ".${target.name}.yaazh.tmp")
-                    temp.writeBytes(bytes)
-                    if (temp.renameTo(target)) return@runCatching true
-                    temp.delete()
+            val target = File(filePath)
+            if (target.canWrite()) {
+                val parent = target.parentFile
+                val stagedLen = stagedFile.length()
+                if (parent != null && parent.usableSpace in 1L until (stagedLen + MIN_FREE_HEADROOM_BYTES)) {
+                    return "Insufficient storage space on target drive to save edited audio file."
                 }
-                false
-            }.getOrDefault(false)
-            if (writtenLocally) return null
+                if (atomicCopyAndReplaceLocal(stagedFile, target)) return null
+            }
         }
+
         val uri = contentUri.toUri()
-        var openedAndTruncated = false
+        // Check available space before truncating via "wt" so disk-full cannot wipe the target file.
+        val spaceCheckError = checkDestinationSpaceBeforeTruncate(uri, stagedFile.length())
+        if (spaceCheckError != null) return spaceCheckError
+
+        return safeCommitToStreams(
+            stagedFile = stagedFile,
+            cacheDir = context.cacheDir,
+            openInput = { context.contentResolver.openInputStream(uri) },
+            openTruncatedOutput = { context.contentResolver.openOutputStream(uri, "wt") },
+            mapError = { err ->
+                when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && err is RecoverableSecurityException ->
+                        "System write approval is required to modify this file under Scoped Storage."
+                    err is SecurityException ->
+                        "Android Scoped Storage denied write access to this file. Grant access via SAF folder selection."
+                    err != null ->
+                        "Failed to save tags to file: ${err.localizedMessage ?: err::class.java.simpleName}"
+                    else ->
+                        "Could not open file for writing. Grant write access via SAF folder selection."
+                }
+            },
+        )
+    }
+
+    private fun checkDestinationSpaceBeforeTruncate(uri: Uri, newSizeBytes: Long): String? = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            val stat = Os.fstatvfs(pfd.fileDescriptor)
+            val availBytes = stat.f_bavail * stat.f_bsize
+            val existingSize = pfd.statSize.coerceAtLeast(0L)
+            val growthBytes = (newSizeBytes - existingSize).coerceAtLeast(0L)
+            if (availBytes in 1L until (growthBytes + MIN_FREE_HEADROOM_BYTES)) {
+                return@runCatching "Insufficient storage space to save edited audio file."
+            }
+        }
+        null
+    }.getOrNull()
+
+    private companion object {
+        const val MIN_FREE_HEADROOM_BYTES = 1024L * 1024L
+    }
+}
+
+private const val MAX_TAG_HEADER_BYTES = 64 * 1024 * 1024
+private const val STREAM_BUFFER_BYTES = 64 * 1024
+
+internal fun stageAudioTagRewriteToFile(
+    stream: InputStream,
+    format: AudioFormat,
+    request: MetadataEditRequest,
+    stagedFile: File,
+    cacheDirUsableBytes: Long = Long.MAX_VALUE,
+): String? = runCatching {
+    val headerPrefix = readUpToBytes(stream, 10)
+    val (newHeader, trailingPrefix) = when (format) {
+        AudioFormat.MP3 -> {
+            if (Id3v2TagWriter.hasId3Header(headerPrefix)) {
+                val tagBodySize = Id3v2TagWriter.readTagBodyAndFooterSize(headerPrefix)
+                if (tagBodySize < 0 || tagBodySize > MAX_TAG_HEADER_BYTES) {
+                    return "Embedded ID3 tag header exceeds supported 64 MB limit."
+                }
+                val rest = readExactBytesOrNull(stream, tagBodySize)
+                    ?: return "Unexpected end of file while reading ID3 header."
+                val fullTag = ByteArray(10 + tagBodySize)
+                System.arraycopy(headerPrefix, 0, fullTag, 0, 10)
+                System.arraycopy(rest, 0, fullTag, 10, tagBodySize)
+                Id3v2TagWriter.rewriteMp3WithId3v2(fullTag, request) to null
+            } else {
+                Id3v2TagWriter.rewriteMp3WithId3v2(ByteArray(0), request) to headerPrefix
+            }
+        }
+
+        AudioFormat.FLAC -> {
+            if (headerPrefix.size < 4) {
+                return "Unexpected end of file while reading FLAC header."
+            }
+            if (headerPrefix[0] != 'f'.code.toByte() ||
+                headerPrefix[1] != 'L'.code.toByte() ||
+                headerPrefix[2] != 'a'.code.toByte() ||
+                headerPrefix[3] != 'C'.code.toByte()
+            ) {
+                return "Unsupported or invalid FLAC file header."
+            }
+            val headerStream = ByteArrayOutputStream(4096)
+            headerStream.write(headerPrefix, 0, 4)
+            // Carry over the up-to-6 bytes read past "fLaC" so block headers align cleanly.
+            val lookahead = ByteArrayInputStreamPrefix(headerPrefix, 4, stream)
+            var isLast = false
+            var totalMetaBytes = 4L
+            while (!isLast) {
+                val blkHdr = readExactBytesOrNull(lookahead, 4)
+                    ?: return "Corrupted or truncated FLAC metadata block."
+                isLast = (blkHdr[0].toInt() and 0x80) != 0
+                val blkLen = ((blkHdr[1].toInt() and 0xFF) shl 16) or
+                    ((blkHdr[2].toInt() and 0xFF) shl 8) or
+                    (blkHdr[3].toInt() and 0xFF)
+                totalMetaBytes += 4L + blkLen
+                if (totalMetaBytes > MAX_TAG_HEADER_BYTES) {
+                    return "Embedded FLAC metadata exceeds supported 64 MB limit."
+                }
+                val payload = readExactBytesOrNull(lookahead, blkLen)
+                    ?: return "Corrupted or truncated FLAC metadata payload."
+                headerStream.write(blkHdr)
+                headerStream.write(payload)
+            }
+            val remainingLookahead = lookahead.drainRemainingPrefix()
+            FlacTagWriter.rewriteFlacVorbisComments(headerStream.toByteArray(), request) to remainingLookahead
+        }
+
+        else -> return "Unsupported audio format: ${format.displayName}"
+    }
+
+    val requiredCacheBytes = newHeader.size.toLong() + (trailingPrefix?.size ?: 0) + STREAM_BUFFER_BYTES
+    if (cacheDirUsableBytes in 1L until requiredCacheBytes) {
+        return "Insufficient temporary storage space to rewrite audio file."
+    }
+    FileOutputStream(stagedFile).use { out ->
+        out.write(newHeader)
+        if (trailingPrefix != null && trailingPrefix.isNotEmpty()) {
+            out.write(trailingPrefix)
+        }
+        stream.copyTo(out, STREAM_BUFFER_BYTES)
+        out.fd.sync()
+    }
+    null
+}.getOrElse { err ->
+    stagedFile.delete()
+    err.localizedMessage ?: "Failed to prepare updated tags."
+}
+
+internal fun atomicCopyAndReplaceLocal(stagedFile: File, target: File): Boolean {
+    val parent = target.parentFile ?: return false
+    val sameDirTmp = File(parent, ".${target.name}.yaazh.tmp")
+    return runCatching {
+        FileOutputStream(sameDirTmp).use { out ->
+            stagedFile.inputStream().use { src ->
+                src.copyTo(out, STREAM_BUFFER_BYTES)
+            }
+            out.fd.sync()
+        }
+        if (sameDirTmp.renameTo(target)) return@runCatching true
+        sameDirTmp.delete()
+        false
+    }.onFailure {
+        sameDirTmp.delete()
+    }.getOrDefault(false)
+}
+
+internal fun safeCommitToStreams(
+    stagedFile: File,
+    cacheDir: File,
+    openInput: () -> InputStream?,
+    openTruncatedOutput: () -> java.io.OutputStream?,
+    mapError: (Throwable?) -> String,
+): String? {
+    // Stream a disk backup in 64 KB chunks so recovery never requires holding the file in heap memory.
+    val backupFile = File.createTempFile("yaazh_bak_", ".tmp", cacheDir)
+    var openedAndTruncated = false
+    try {
+        val backedUp = runCatching {
+            openInput()?.use { src ->
+                FileOutputStream(backupFile).use { bak ->
+                    src.copyTo(bak, STREAM_BUFFER_BYTES)
+                    bak.fd.sync()
+                }
+                true
+            } ?: false
+        }.getOrDefault(false)
+
         val uriResult = runCatching {
-            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+            openTruncatedOutput()?.use { out ->
                 openedAndTruncated = true
-                out.write(bytes)
+                stagedFile.inputStream().use { src ->
+                    src.copyTo(out, STREAM_BUFFER_BYTES)
+                }
                 out.flush()
                 true
             } ?: false
         }
         if (uriResult.getOrDefault(false)) return null
-        if (openedAndTruncated) {
+
+        if (openedAndTruncated && backedUp && backupFile.exists()) {
             runCatching {
-                context.contentResolver.openOutputStream(uri, "wt")?.use { restore ->
-                    restore.write(backupBytes)
+                openTruncatedOutput()?.use { restore ->
+                    backupFile.inputStream().use { bak ->
+                        bak.copyTo(restore, STREAM_BUFFER_BYTES)
+                    }
                     restore.flush()
                 }
             }
         }
-        val err = uriResult.exceptionOrNull()
-        return when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && err is RecoverableSecurityException ->
-                "System write approval is required to modify this file under Scoped Storage."
-            err is SecurityException ->
-                "Android Scoped Storage denied write access to this file. Grant access via SAF folder selection."
-            err != null ->
-                "Failed to save tags to file: ${err.localizedMessage ?: err::class.java.simpleName}"
-            else ->
-                "Could not open file for writing. Grant write access via SAF folder selection."
+        return mapError(uriResult.exceptionOrNull())
+    } finally {
+        backupFile.delete()
+    }
+}
+
+private fun readUpToBytes(stream: InputStream, maxCount: Int): ByteArray {
+    if (maxCount <= 0) return ByteArray(0)
+    val out = ByteArray(maxCount)
+    var offset = 0
+    while (offset < maxCount) {
+        val read = stream.read(out, offset, maxCount - offset)
+        if (read <= 0) break
+        offset += read
+    }
+    return if (offset == maxCount) out else out.copyOf(offset)
+}
+
+private fun readExactBytesOrNull(stream: InputStream, count: Int): ByteArray? {
+    if (count == 0) return ByteArray(0)
+    val out = ByteArray(count)
+    var offset = 0
+    while (offset < count) {
+        val read = stream.read(out, offset, count - offset)
+        if (read <= 0) return null
+        offset += read
+    }
+    return out
+}
+
+private class ByteArrayInputStreamPrefix(
+    private val prefix: ByteArray,
+    private var pos: Int,
+    private val delegate: InputStream,
+) : InputStream() {
+    override fun read(): Int =
+        if (pos < prefix.size) prefix[pos++].toInt() and 0xFF else delegate.read()
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (pos < prefix.size) {
+            val n = minOf(len, prefix.size - pos)
+            System.arraycopy(prefix, pos, b, off, n)
+            pos += n
+            return n
         }
+        return delegate.read(b, off, len)
     }
 
-    private companion object {
-        const val MAX_TAG_EDIT_BYTES = 150L * 1024 * 1024
-    }
+    fun drainRemainingPrefix(): ByteArray? =
+        if (pos < prefix.size) prefix.copyOfRange(pos, prefix.size) else null
 }
 
 /**
@@ -354,11 +556,20 @@ object Id3v2TagWriter {
         return preserved
     }
 
-    private fun hasId3Header(bytes: ByteArray): Boolean =
+    internal fun hasId3Header(bytes: ByteArray): Boolean =
         bytes.size >= 10 &&
             bytes[0] == 'I'.code.toByte() &&
             bytes[1] == 'D'.code.toByte() &&
             bytes[2] == '3'.code.toByte()
+
+    internal fun readTagBodyAndFooterSize(headerPrefix: ByteArray): Int {
+        if (!hasId3Header(headerPrefix)) return 0
+        val majorVersion = headerPrefix[3].toInt() and 0xFF
+        val flags = headerPrefix[5].toInt() and 0xFF
+        val size = readSyncSafeInt(headerPrefix, 6)
+        val footerBytes = if (majorVersion >= 4 && (flags and 0x10) != 0) 10 else 0
+        return size + footerBytes
+    }
 
     private fun findAudioStartOffset(bytes: ByteArray): Int {
         if (hasId3Header(bytes)) {

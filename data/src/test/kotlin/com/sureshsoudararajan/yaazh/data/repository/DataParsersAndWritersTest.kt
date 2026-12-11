@@ -137,4 +137,125 @@ class DataParsersAndWritersTest {
         assertEquals(65_250L, parsed.lines.single().timestampMs)
         assertEquals("Hello world", parsed.lines.single().text)
     }
+
+    private fun sampleEditRequest(
+        songId: Long = 1L,
+        title: String = "Title",
+        artist: String = "Artist",
+        album: String = "Album",
+        albumArtist: String = "",
+        genre: String = "",
+        year: Int = 0,
+        trackNumber: Int = 0,
+        discNumber: Int = 0,
+        composer: String = "",
+        lyrics: String? = null,
+        newArtworkBytes: ByteArray? = null,
+        removeArtwork: Boolean = false,
+    ) = MetadataEditRequest(
+        songId = songId,
+        title = title,
+        artist = artist,
+        album = album,
+        albumArtist = albumArtist,
+        genre = genre,
+        year = year,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        composer = composer,
+        lyrics = lyrics,
+        newArtworkBytes = newArtworkBytes,
+        removeArtwork = removeArtwork,
+    )
+
+    @Test
+    fun `stageAudioTagRewriteToFile streams tagless MP3 and short audio without truncation`() {
+        val cacheDir = java.nio.file.Files.createTempDirectory("yaazh_tag_stage").toFile()
+        try {
+            // Audio shorter than 10-byte lookahead buffer
+            val shortAudio = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x12, 0x34)
+            val staged = java.io.File(cacheDir, "short.mp3.tmp")
+            val req = sampleEditRequest(songId = 1L, title = "Short Track")
+            val err = stageAudioTagRewriteToFile(shortAudio.inputStream(), AudioFormat.MP3, req, staged)
+            assertEquals(null, err)
+            val result = staged.readBytes()
+            val expectedSuffix = shortAudio
+            assertEquals(
+                expectedSuffix.toList(),
+                result.copyOfRange(result.size - expectedSuffix.size, result.size).toList(),
+            )
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `stageAudioTagRewriteToFile streams FLAC across 10-byte boundary and preserves audio`() {
+        val cacheDir = java.nio.file.Files.createTempDirectory("yaazh_flac_stage").toFile()
+        try {
+            val audioTail = ByteArray(128) { (it and 0xFF).toByte() }
+            val originalFlac = byteArrayOf(
+                'f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte(),
+                0x80.toByte(), 0, 0, 4,
+                10, 20, 30, 40,
+            ) + audioTail
+            val staged = java.io.File(cacheDir, "flac.tmp")
+            val err = stageAudioTagRewriteToFile(
+                originalFlac.inputStream(),
+                AudioFormat.FLAC,
+                sampleEditRequest(songId = 2L, title = "Streamed FLAC", artist = "Artist"),
+                staged,
+            )
+            assertEquals(null, err)
+            val written = staged.readBytes()
+            assertEquals("fLaC", String(written, 0, 4, Charsets.US_ASCII))
+            assertTrue(String(written, Charsets.UTF_8).contains("TITLE=Streamed FLAC"))
+            assertEquals(
+                audioTail.toList(),
+                written.copyOfRange(written.size - audioTail.size, written.size).toList(),
+            )
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `safeCommitToStreams restores original bytes via disk backup on mid-write failure`() {
+        val dir = java.nio.file.Files.createTempDirectory("yaazh_commit_restore").toFile()
+        try {
+            val originalBytes = "ORIGINAL_AUDIO_BYTES".toByteArray()
+            val target = java.io.File(dir, "target.mp3").apply { writeBytes(originalBytes) }
+            val staged = java.io.File(dir, "staged.tmp").apply { writeBytes("NEW_HEADER_BYTES".toByteArray()) }
+
+            var attempt = 0
+            val err = safeCommitToStreams(
+                stagedFile = staged,
+                cacheDir = dir,
+                openInput = { target.inputStream() },
+                openTruncatedOutput = {
+                    attempt++
+                    val raw = java.io.FileOutputStream(target, false)
+                    if (attempt == 1) {
+                        object : java.io.OutputStream() {
+                            override fun write(b: Int) {
+                                raw.close()
+                                throw java.io.IOException("Simulated disk error")
+                            }
+                            override fun write(b: ByteArray, off: Int, len: Int) {
+                                raw.close()
+                                throw java.io.IOException("Simulated disk error")
+                            }
+                        }
+                    } else {
+                        raw
+                    }
+                },
+                mapError = { t -> t?.message ?: "Unknown error" },
+            )
+            assertEquals("Simulated disk error", err)
+            assertEquals(originalBytes.toList(), target.readBytes().toList())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
