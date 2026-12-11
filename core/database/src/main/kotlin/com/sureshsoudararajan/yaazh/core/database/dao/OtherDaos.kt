@@ -136,17 +136,43 @@ interface EqualizerPresetDao {
     @Query("SELECT * FROM equalizer_presets ORDER BY is_built_in DESC, name COLLATE NOCASE ASC")
     fun observePresets(): Flow<List<EqualizerPresetEntity>>
 
+    @Query("SELECT * FROM equalizer_presets WHERE id = :presetId LIMIT 1")
+    suspend fun getById(presetId: Long): EqualizerPresetEntity?
+
+    @Query("SELECT * FROM equalizer_presets WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getByNameIgnoreCase(name: String): EqualizerPresetEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(presets: List<EqualizerPresetEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(preset: EqualizerPresetEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(preset: EqualizerPresetEntity): Long
+
+    @Query("UPDATE equalizer_presets SET band_levels_json = :bandLevelsJson WHERE id = :presetId AND is_built_in = 0")
+    suspend fun updateCustomPresetBands(presetId: Long, bandLevelsJson: String): Int
+
+    /**
+     * Inserts or updates a custom preset without `OnConflictStrategy.REPLACE` so built-in
+     * presets matching by name (case-insensitively) can never be overwritten.
+     * Returns `-1L` if [preset] conflicts with an existing built-in preset.
+     */
+    @Transaction
+    suspend fun saveCustomPresetSafely(preset: EqualizerPresetEntity): Long {
+        val trimmedName = preset.name.trim()
+        val existing = getByNameIgnoreCase(trimmedName)
+        if (existing != null) {
+            if (existing.isBuiltIn) return -1L
+            updateCustomPresetBands(existing.id, preset.bandLevelsJson)
+            return existing.id
+        }
+        return insertIgnore(preset.copy(name = trimmedName, isBuiltIn = false))
+    }
 
     @Query("UPDATE equalizer_presets SET name = :newName WHERE id = :presetId AND is_built_in = 0")
-    suspend fun renameCustomPreset(presetId: Long, newName: String)
+    suspend fun renameCustomPreset(presetId: Long, newName: String): Int
 
     @Query("DELETE FROM equalizer_presets WHERE id = :presetId AND is_built_in = 0")
-    suspend fun deleteCustomPreset(presetId: Long)
+    suspend fun deleteCustomPreset(presetId: Long): Int
 }
 
 @Dao

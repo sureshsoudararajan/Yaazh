@@ -85,8 +85,10 @@ class EqualizerViewModel @Inject constructor(
 
     fun deletePreset(presetId: Long) {
         viewModelScope.launch {
-            equalizerRepository.deletePreset(presetId)
-            messageFlow.value = "Preset deleted"
+            when (val res = equalizerRepository.deletePreset(presetId)) {
+                is AppResult.Success -> messageFlow.value = "Preset deleted"
+                is AppResult.Error -> messageFlow.value = res.message
+            }
         }
     }
 
