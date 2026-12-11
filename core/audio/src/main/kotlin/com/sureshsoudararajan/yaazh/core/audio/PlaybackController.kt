@@ -43,13 +43,19 @@ import com.sureshsoudararajan.yaazh.core.model.RepeatMode
 import com.sureshsoudararajan.yaazh.core.model.ReplayGainMode
 import com.sureshsoudararajan.yaazh.core.model.Song
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -956,6 +962,17 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    /**
+     * High-frequency player position stream intended strictly for active synced lyrics UI.
+     * Leaves the app-wide 450 ms [playbackState] ticker untouched.
+     */
+    fun observeAccuratePosition(intervalMs: Long = 35L): Flow<Long> = observeAccuratePositionFlow(
+        playbackState = playbackState,
+        sampleIntervalMs = intervalMs,
+        pollDispatcher = dispatchers.main,
+        readPlayerPosition = { player?.currentPosition },
+    )
+
     fun getQueueChildrenPage(page: Int, pageSize: Int): List<MediaItem> {
         val snapshot = _playbackState.value.queue
         val count = snapshot.size
@@ -1244,3 +1261,30 @@ class PlaybackController @Inject constructor(
         const val SHAKE_COOLDOWN_MS = 1_500L
     }
 }
+
+internal fun observeAccuratePositionFlow(
+    playbackState: Flow<PlaybackState>,
+    sampleIntervalMs: Long = 35L,
+    pollDispatcher: CoroutineDispatcher,
+    readPlayerPosition: () -> Long?,
+): Flow<Long> = channelFlow {
+    val safeInterval = sampleIntervalMs.coerceIn(16L, 250L)
+    launch {
+        playbackState
+            .map { it.positionMs }
+            .distinctUntilChanged()
+            .collect { send(it) }
+    }
+    launch(pollDispatcher) {
+        playbackState
+            .map { it.isPlaying }
+            .distinctUntilChanged()
+            .collectLatest { playing ->
+                if (!playing) return@collectLatest
+                while (isActive) {
+                    readPlayerPosition()?.let { send(it.coerceAtLeast(0L)) }
+                    delay(safeInterval)
+                }
+            }
+    }
+}.distinctUntilChanged()

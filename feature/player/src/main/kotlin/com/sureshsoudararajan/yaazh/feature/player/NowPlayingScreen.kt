@@ -7,15 +7,20 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -90,12 +95,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -105,6 +113,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -135,8 +144,11 @@ import com.sureshsoudararajan.yaazh.core.ui.components.EmptyStateCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhArtwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -358,6 +370,7 @@ fun NowPlayingRoute(
                     isManualSearching = state.isManualSearching,
                     manualSearchError = state.manualSearchError,
                     positionMs = playback.positionMs,
+                    accuratePositionFlow = viewModel.lyricsPositionFlow,
                     fontSizeSp = state.playbackPrefs.lyricFontSizeSp,
                     isFullScreen = true,
                     onToggleFullScreen = { fullScreenLyrics = false },
@@ -428,6 +441,7 @@ fun NowPlayingRoute(
                 isManualSearching = state.isManualSearching,
                 manualSearchError = state.manualSearchError,
                 positionMs = playback.positionMs,
+                accuratePositionFlow = viewModel.lyricsPositionFlow,
                 fontSizeSp = state.playbackPrefs.lyricFontSizeSp,
                 isFullScreen = false,
                 onToggleFullScreen = {
@@ -832,15 +846,42 @@ private fun LyricLineRow(
     fontSizeSp: Int,
     onClick: () -> Unit,
 ) {
+    val containerColor by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "lyricContainerColor",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "lyricContentColor",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (active) 1.03f else 0.97f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "lyricScale",
+    )
+    val textAlpha by animateFloatAsState(
+        targetValue = if (!synced || active) 1f else 0.72f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "lyricAlpha",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
-            )
+            .background(containerColor)
             .clickable(enabled = synced, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -850,9 +891,14 @@ private fun LyricLineRow(
                 lineHeight = (fontSizeSp + 8).sp,
                 textDirection = TextDirection.Content,
             ),
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
             textAlign = TextAlign.Center,
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = textAlpha
+            },
         )
     }
 }
@@ -883,6 +929,7 @@ private fun LyricsPanel(
     isManualSearching: Boolean,
     manualSearchError: String?,
     positionMs: Long,
+    accuratePositionFlow: Flow<Long>,
     fontSizeSp: Int,
     isFullScreen: Boolean,
     onToggleFullScreen: () -> Unit,
@@ -930,19 +977,48 @@ private fun LyricsPanel(
         }
     }
 
-    val activeIndex = remember(lyrics, positionMs) {
-        if (lyrics != null && lyrics.isSynchronized) {
-            binarySearchLyricIndex(lyrics.lines, positionMs)
-        } else {
-            -1
+    val isSynced = lyrics?.isSynchronized == true
+    val syncedPositionState = if (isSynced) {
+        accuratePositionFlow.collectAsStateWithLifecycle(
+            initialValue = positionMs,
+            minActiveState = Lifecycle.State.STARTED,
+        )
+    } else {
+        rememberUpdatedState(positionMs)
+    }
+
+    val activeIndex by remember(lyrics) {
+        derivedStateOf {
+            if (lyrics != null && lyrics.isSynchronized) {
+                binarySearchLyricIndex(lyrics.lines, syncedPositionState.value)
+            } else {
+                -1
+            }
         }
     }
 
-    LaunchedEffect(activeIndex, autoScrollPaused) {
+    LaunchedEffect(activeIndex, autoScrollPaused, lyrics?.songId) {
         if (activeIndex >= 0 && !autoScrollPaused) {
-            val viewportHeight = listState.layoutInfo.viewportSize.height
-            val centerOffset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
-            runCatching { listState.animateScrollToItem(activeIndex, scrollOffset = centerOffset) }
+            val viewportHeight = snapshotFlow { listState.layoutInfo.viewportSize.height }
+                .first { it > 0 }
+            val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+            if (visibleItem != null) {
+                val desiredTop = (viewportHeight - visibleItem.size) / 2
+                val delta = visibleItem.offset - desiredTop
+                if (abs(delta) > 2) {
+                    runCatching {
+                        listState.animateScrollBy(
+                            value = delta.toFloat(),
+                            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                        )
+                    }
+                }
+            } else {
+                val centerOffset = -(viewportHeight / 3)
+                runCatching {
+                    listState.animateScrollToItem(activeIndex, scrollOffset = centerOffset)
+                }
+            }
         }
     }
 
@@ -1150,6 +1226,7 @@ private fun LyricsPanel(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 72.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(

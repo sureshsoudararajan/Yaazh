@@ -86,6 +86,7 @@ sealed interface DeleteSongsResult {
 interface PlaybackRepository {
     val playbackState: Flow<PlaybackState>
     val decoderDiagnostics: Flow<DecoderDiagnostics>
+    fun observeAccuratePosition(intervalMs: Long = 35L): Flow<Long>
 
     fun playSongs(songs: List<Song>, startIndex: Int = 0)
     fun playNext(songs: List<Song>)
