@@ -732,33 +732,78 @@ class PlaybackController @Inject constructor(
         _playbackState.update { it.copy(errorMessage = null) }
     }
 
+    data class ActiveSongSuspension(
+        val songId: Long,
+        val positionMs: Long,
+        val wasPlaying: Boolean,
+    )
+
+    suspend fun suspendIfPlayingSong(songId: Long): ActiveSongSuspension? = withContext(dispatchers.main) {
+        val p = player ?: return@withContext null
+        val cur = queueSongs.getOrNull(logicalIndex(p)) ?: return@withContext null
+        if (cur.id != songId) return@withContext null
+        val snapshot = ActiveSongSuspension(
+            songId = songId,
+            positionMs = p.currentPosition.coerceAtLeast(0L),
+            wasPlaying = p.isPlaying || p.playWhenReady,
+        )
+        if (p.playbackState != Player.STATE_IDLE) {
+            p.stop()
+        }
+        snapshot
+    }
+
+    suspend fun resumeAfterFileMutation(updatedSong: Song, suspension: ActiveSongSuspension?) {
+        withContext(dispatchers.main) {
+            val p = player
+            applySongUpdateToQueue(p, updatedSong)
+            if (p != null && suspension != null) {
+                val curIdx = logicalIndex(p)
+                if (queueSongs.getOrNull(curIdx)?.id == suspension.songId) {
+                    val localIdx = curIdx - windowStartIndex
+                    if (localIdx in 0 until p.mediaItemCount) {
+                        p.seekTo(localIdx, suspension.positionMs)
+                        p.prepare()
+                        if (suspension.wasPlaying) {
+                            fadeInAndPlay(p)
+                        }
+                    }
+                    syncStateFromPlayer(p, explicitPositionMs = suspension.positionMs)
+                }
+            }
+        }
+    }
+
     fun updateSongInQueue(updatedSong: Song) {
         scope.launch {
-            var changed = false
-            val p = player
-            val newMediaItem by lazy { updatedSong.toMediaItem() }
-            queueSongs.forEachIndexed { idx, existing ->
-                if (existing.id == updatedSong.id) {
-                    queueSongs[idx] = updatedSong
-                    changed = true
-                    if (p != null && idx in windowStartIndex until windowEndExclusive) {
-                        val localIdx = idx - windowStartIndex
-                        if (localIdx in 0 until p.mediaItemCount) {
-                            p.replaceMediaItem(localIdx, newMediaItem)
-                        }
+            applySongUpdateToQueue(player, updatedSong)
+        }
+    }
+
+    private fun applySongUpdateToQueue(p: ExoPlayer?, updatedSong: Song) {
+        var changed = false
+        val newMediaItem by lazy { updatedSong.toMediaItem() }
+        queueSongs.forEachIndexed { idx, existing ->
+            if (existing.id == updatedSong.id) {
+                queueSongs[idx] = updatedSong
+                changed = true
+                if (p != null && idx in windowStartIndex until windowEndExclusive) {
+                    val localIdx = idx - windowStartIndex
+                    if (localIdx in 0 until p.mediaItemCount) {
+                        p.replaceMediaItem(localIdx, newMediaItem)
                     }
                 }
             }
-            unshuffledQueue?.forEachIndexed { idx, existing ->
-                if (existing.id == updatedSong.id) {
-                    unshuffledQueue?.set(idx, updatedSong)
-                }
+        }
+        unshuffledQueue?.forEachIndexed { idx, existing ->
+            if (existing.id == updatedSong.id) {
+                unshuffledQueue?.set(idx, updatedSong)
             }
-            if (changed) {
-                _playbackState.update { state ->
-                    val newCurrent = if (state.currentSong?.id == updatedSong.id) updatedSong else state.currentSong
-                    state.copy(currentSong = newCurrent, queue = queueSongs.toList())
-                }
+        }
+        if (changed) {
+            _playbackState.update { state ->
+                val newCurrent = if (state.currentSong?.id == updatedSong.id) updatedSong else state.currentSong
+                state.copy(currentSong = newCurrent, queue = queueSongs.toList())
             }
         }
     }

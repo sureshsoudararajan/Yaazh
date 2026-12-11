@@ -2,6 +2,7 @@ package com.sureshsoudararajan.yaazh.data.repository
 
 import android.app.RecoverableSecurityException
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.system.Os
@@ -15,8 +16,10 @@ import com.sureshsoudararajan.yaazh.core.audio.ffmpeg.FfmpegStreamBridge
 import com.sureshsoudararajan.yaazh.core.common.AppResult
 import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
 import com.sureshsoudararajan.yaazh.core.common.PathValidator
+import com.sureshsoudararajan.yaazh.core.database.dao.LyricsCacheDao
 import com.sureshsoudararajan.yaazh.core.database.dao.LyricsDao
 import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
+import com.sureshsoudararajan.yaazh.core.database.entity.LyricsCacheEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.LyricsEntity
 import com.sureshsoudararajan.yaazh.core.database.toDomain
 import com.sureshsoudararajan.yaazh.core.model.AudioFormat
@@ -39,6 +42,7 @@ class MetadataRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val songDao: SongDao,
     private val lyricsDao: LyricsDao,
+    private val lyricsCacheDao: LyricsCacheDao,
     private val dispatchers: DispatcherProvider,
     private val playbackController: PlaybackController,
 ) : MetadataRepository {
@@ -86,6 +90,8 @@ class MetadataRepositoryImpl @Inject constructor(
             }
 
             val stagedFile = File.createTempFile("yaazh_tag_", ".tmp", context.cacheDir)
+            var suspension: PlaybackController.ActiveSongSuspension? = null
+            var updatedSongForResume: Song? = null
             try {
                 val input = openReadableStream(entity.contentUri, entity.filePath)
                     ?: return@withContext AppResult.Error("Cannot open audio file for reading.")
@@ -102,18 +108,26 @@ class MetadataRepositoryImpl @Inject constructor(
                     return@withContext AppResult.Error(rewritten)
                 }
 
+                suspension = playbackController.suspendIfPlayingSong(entity.id)
                 val writeError = commitStagedFile(entity.contentUri, entity.filePath, stagedFile)
                 if (writeError != null) {
                     return@withContext AppResult.Error(writeError)
                 }
+                if (entity.filePath.startsWith("/") && PathValidator.isSafeLocalFile(entity.filePath)) {
+                    MediaScannerConnection.scanFile(context, arrayOf(entity.filePath), null, null)
+                }
 
+                val artDir = File(context.filesDir, "artwork")
                 var updatedArtUri = entity.artworkUri
                 if (request.removeArtwork) {
                     updatedArtUri = null
+                    pruneEditedArtworkFiles(artDir, entity.id, keepFileName = null)
                 } else if (request.newArtworkBytes != null && request.newArtworkBytes!!.isNotEmpty()) {
-                    val artDir = File(context.filesDir, "artwork").apply { mkdirs() }
-                    val artFile = File(artDir, "edited_${entity.id}_${System.currentTimeMillis()}.jpg")
+                    artDir.mkdirs()
+                    val fileName = "edited_${entity.id}_${System.currentTimeMillis()}.jpg"
+                    val artFile = File(artDir, fileName)
                     artFile.writeBytes(request.newArtworkBytes!!)
+                    pruneEditedArtworkFiles(artDir, entity.id, keepFileName = fileName)
                     updatedArtUri = Uri.fromFile(artFile).toString()
                 }
 
@@ -133,22 +147,49 @@ class MetadataRepositoryImpl @Inject constructor(
                 songDao.update(updatedEntity)
 
                 request.lyrics?.let { lrc ->
-                    lyricsDao.upsert(
-                        LyricsEntity(
-                            songId = entity.id,
-                            isSynchronized = LrcParser.parse(entity.id, lrc).isSynchronized,
-                            rawText = lrc,
-                            sourceLabel = "Embedded / Local",
-                            updatedAtMs = System.currentTimeMillis(),
-                        ),
-                    )
+                    val now = System.currentTimeMillis()
+                    if (lrc.isNotBlank()) {
+                        val parsed = LrcParser.parse(entity.id, lrc)
+                        lyricsDao.upsert(
+                            LyricsEntity(
+                                songId = entity.id,
+                                isSynchronized = parsed.isSynchronized,
+                                rawText = lrc,
+                                sourceLabel = "Embedded / Local",
+                                updatedAtMs = now,
+                            ),
+                        )
+                        lyricsCacheDao.deleteNonManualForSong(entity.id)
+                        lyricsCacheDao.upsert(
+                            LyricsCacheEntity(
+                                cacheKey = "manual_song_${entity.id}",
+                                songId = entity.id,
+                                fileUriOrPath = entity.contentUri.ifBlank { entity.filePath },
+                                source = LyricsRepositoryImpl.SOURCE_MANUAL,
+                                lrclibId = null,
+                                synced = parsed.isSynchronized,
+                                content = lrc,
+                                instrumental = false,
+                                fetchedAt = now,
+                                expiresAt = null,
+                            ),
+                        )
+                    } else {
+                        lyricsDao.deleteForSong(entity.id)
+                        lyricsCacheDao.deleteByKey("manual_song_${entity.id}")
+                        lyricsCacheDao.deleteNonManualForSong(entity.id)
+                    }
                 }
 
                 val domainSong = updatedEntity.toDomain()
-                playbackController.updateSongInQueue(domainSong)
+                updatedSongForResume = domainSong
+                playbackController.resumeAfterFileMutation(domainSong, suspension)
                 AppResult.Success(domainSong)
             } finally {
                 stagedFile.delete()
+                if (updatedSongForResume == null && suspension != null) {
+                    playbackController.resumeAfterFileMutation(entity.toDomain(), suspension)
+                }
             }
         }
 
@@ -219,6 +260,24 @@ class MetadataRepositoryImpl @Inject constructor(
 
     private companion object {
         const val MIN_FREE_HEADROOM_BYTES = 1024L * 1024L
+    }
+}
+
+internal fun pruneEditedArtworkFiles(
+    artDir: File,
+    songId: Long,
+    keepFileName: String?,
+) {
+    if (!artDir.exists()) return
+    val prefix = "edited_${songId}_"
+    artDir.listFiles()?.forEach { file ->
+        if (file.isFile &&
+            file.name.startsWith(prefix) &&
+            file.name.endsWith(".jpg") &&
+            file.name != keepFileName
+        ) {
+            runCatching { file.delete() }
+        }
     }
 }
 

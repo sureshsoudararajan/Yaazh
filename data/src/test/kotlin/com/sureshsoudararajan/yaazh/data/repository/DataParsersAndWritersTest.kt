@@ -336,4 +336,28 @@ class DataParsersAndWritersTest {
     fun `FlacTagWriter throws on non-FLAC header instead of returning unchanged bytes`() {
         FlacTagWriter.rewriteFlacVorbisComments("RIFF0000".toByteArray(), sampleEditRequest())
     }
+
+    @Test
+    fun `pruneEditedArtworkFiles cleans old edited covers while keeping current and other songs`() {
+        val dir = java.nio.file.Files.createTempDirectory("yaazh_art_prune").toFile()
+        try {
+            val old1 = java.io.File(dir, "edited_7_100.jpg").apply { writeText("old1") }
+            val old2 = java.io.File(dir, "edited_7_200.jpg").apply { writeText("old2") }
+            val current = java.io.File(dir, "edited_7_300.jpg").apply { writeText("cur") }
+            val otherSong = java.io.File(dir, "edited_8_100.jpg").apply { writeText("other") }
+
+            pruneEditedArtworkFiles(dir, songId = 7L, keepFileName = "edited_7_300.jpg")
+
+            assertFalse(old1.exists())
+            assertFalse(old2.exists())
+            assertTrue(current.exists())
+            assertTrue(otherSong.exists())
+
+            pruneEditedArtworkFiles(dir, songId = 7L, keepFileName = null)
+            assertFalse(current.exists())
+            assertTrue(otherSong.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
