@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhSettingsOptionGroup
 import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorActive
 import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorSupported
 import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
@@ -124,6 +126,7 @@ fun AppearanceRoute(
                     expanded = themeModeExpanded,
                     onToggleExpanded = { themeModeExpanded = !themeModeExpanded },
                 ) {
+                    YaazhSettingsOptionGroup(title = "Brightness & Contrast") {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -136,6 +139,7 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                    }
                 }
             }
 
@@ -147,8 +151,9 @@ fun AppearanceRoute(
                     onToggleExpanded = { colorPresetsExpanded = !colorPresetsExpanded },
                     contentSpacing = 12.dp,
                 ) {
-                        val supportsDynamicColor = isDynamicColorSupported()
-                        val dynamicColorActive = isDynamicColorActive(appearance)
+                    val supportsDynamicColor = isDynamicColorSupported()
+                    val dynamicColorActive = isDynamicColorActive(appearance)
+                    YaazhSettingsOptionGroup(title = "Theme Palette", contentSpacing = 10.dp) {
                         ThemePreset.entries.chunked(2).forEach { row ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -161,7 +166,7 @@ fun AppearanceRoute(
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.primaryContainer
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -200,6 +205,8 @@ fun AppearanceRoute(
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
+                    }
+                    YaazhSettingsOptionGroup(title = "System Wallpaper") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
@@ -228,6 +235,7 @@ fun AppearanceRoute(
                                 enabled = supportsDynamicColor,
                             )
                         }
+                    }
                 }
             }
 
@@ -238,6 +246,7 @@ fun AppearanceRoute(
                     expanded = layoutExpanded,
                     onToggleExpanded = { layoutExpanded = !layoutExpanded },
                 ) {
+                    YaazhSettingsOptionGroup(title = "Player Screen") {
                         Text("Now Playing Layout", style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NowPlayingLayout.entries.forEach { layout ->
@@ -248,7 +257,7 @@ fun AppearanceRoute(
                                 )
                             }
                         }
-
+                        YaazhDivider()
                         Text("Album Artwork Shape", style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ArtworkShape.entries.forEach { shape ->
@@ -259,7 +268,9 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Library Grid & Density") {
                         Text("Grid Columns: ${appearance.gridColumns}", style = MaterialTheme.typography.bodyMedium)
                         Slider(
                             value = appearance.gridColumns.toFloat(),
@@ -267,7 +278,7 @@ fun AppearanceRoute(
                             valueRange = 2f..4f,
                             steps = 1,
                         )
-
+                        YaazhDivider()
                         Text("List Density", style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ListDensity.entries.forEach { density ->
@@ -278,20 +289,26 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Display & Effects", contentSpacing = 8.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Compact Mini Player", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.miniPlayerCompact, onCheckedChange = viewModel::setMiniPlayerCompact)
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Smooth Animations", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.animationsEnabled, onCheckedChange = viewModel::setAnimationsEnabled)
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Artwork Blur Effects", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.blurEffectsEnabled, onCheckedChange = viewModel::setBlurEffectsEnabled)
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Visible Sections & Tabs") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = { showHomeSectionsDialog = true }, modifier = Modifier.weight(1f)) {
                                 Text("Home Sections (${appearance.visibleHomeSections.size})")
@@ -300,6 +317,7 @@ fun AppearanceRoute(
                                 Text("Categories (${LibraryCategory.entries.size - appearance.hiddenLibraryCategories.size})")
                             }
                         }
+                    }
                 }
             }
 
@@ -310,10 +328,7 @@ fun AppearanceRoute(
                     expanded = visualsExpanded,
                     onToggleExpanded = { visualsExpanded = !visualsExpanded },
                 ) {
-                        Text(
-                            text = "Artwork Animation (${ArtworkPlayerStyle.entries.size} styles)",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                    YaazhSettingsOptionGroup(title = "Artwork Animation (${ArtworkPlayerStyle.entries.size} styles)") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(ArtworkPlayerStyle.entries) { style ->
                                 FilterChip(
@@ -323,11 +338,8 @@ fun AppearanceRoute(
                                 )
                             }
                         }
-
-                        Text(
-                            text = "Progress Wave Bar (${ProgressBarStyle.entries.size} styles)",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                    }
+                    YaazhSettingsOptionGroup(title = "Progress Wave Bar (${ProgressBarStyle.entries.size} styles)") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(ProgressBarStyle.entries) { style ->
                                 FilterChip(
@@ -337,6 +349,7 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                    }
                 }
             }
 
@@ -347,6 +360,7 @@ fun AppearanceRoute(
                     expanded = widgetsExpanded,
                     onToggleExpanded = { widgetsExpanded = !widgetsExpanded },
                 ) {
+                    YaazhSettingsOptionGroup(title = "Style & Controls", contentSpacing = 8.dp) {
                         Text("Widget Theme Style", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -360,14 +374,19 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Show Album Name on Large Widget", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.widgetShowAlbum, onCheckedChange = viewModel::setWidgetShowAlbum)
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Show Previous Track Button", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.widgetShowPreviousButton, onCheckedChange = viewModel::setWidgetShowPreviousButton)
                         }
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Shape & Opacity", contentSpacing = 8.dp) {
                         Text("Widget Corner Radius: ${appearance.widgetCornerRadiusDp} dp", style = MaterialTheme.typography.bodyMedium)
                         Slider(
                             value = appearance.widgetCornerRadiusDp.toFloat(),
@@ -375,6 +394,7 @@ fun AppearanceRoute(
                             valueRange = 0f..32f,
                             steps = 7,
                         )
+                        YaazhDivider()
                         Text(
                             text = "Widget Transparency: ${appearance.widgetTransparencyPercent}%",
                             style = MaterialTheme.typography.bodyMedium,
@@ -389,12 +409,16 @@ fun AppearanceRoute(
                             onValueChange = { viewModel.setWidgetTransparencyPercent(it.roundToInt()) },
                             valueRange = 1f..100f,
                         )
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Widget Sync") {
                         OutlinedButton(
                             onClick = viewModel::refreshWidgets,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Refresh Home Widgets")
                         }
+                    }
                 }
             }
         }

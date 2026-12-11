@@ -156,16 +156,11 @@ fun SupportDeveloperCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (upiId.isNotBlank() && qrMatrix != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhSettingsOptionGroup(
+                    title = "UPI Contribution",
+                    contentSpacing = 10.dp,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(12.dp),
-                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
@@ -221,7 +216,6 @@ fun SupportDeveloperCard(
                                 textAlign = TextAlign.Center,
                             )
                         }
-                    }
                 }
             }
             Column(

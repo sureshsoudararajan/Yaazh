@@ -71,6 +71,7 @@ import com.sureshsoudararajan.yaazh.core.ui.ProjectMetadata
 import com.sureshsoudararajan.yaazh.core.ui.components.SupportDeveloperCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhSettingsOptionGroup
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -245,8 +246,9 @@ fun AboutRoute(
                     expanded = buildExpanded,
                     onToggleExpanded = { buildExpanded = !buildExpanded },
                     icon = Icons.Rounded.History,
-                    contentSpacing = 8.dp,
+                    contentSpacing = 10.dp,
                 ) {
+                    YaazhSettingsOptionGroup(title = "Application & Build", contentSpacing = 8.dp) {
                         MetadataLine("Version", versionName)
                         MetadataLine("Build Number", versionCode.toString(), mono = true)
                         MetadataLine("Build Type", buildType, mono = true)
@@ -254,6 +256,7 @@ fun AboutRoute(
                         MetadataLine("Package Name", context.packageName, mono = true)
                         MetadataLine("Developer", ProjectMetadata.DEVELOPER_NAME)
                         MetadataLine("License", ProjectMetadata.LICENSE_NAME)
+                    }
                 }
             }
 
@@ -266,27 +269,20 @@ fun AboutRoute(
                     icon = Icons.Rounded.Security,
                     contentSpacing = 10.dp,
                 ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Privacy Policy", style = MaterialTheme.typography.titleMedium)
-                        }
+                    YaazhSettingsOptionGroup(title = "Privacy Policy", contentSpacing = 8.dp) {
                         Text(
                             text = "Local music playback and library management work 100% offline with zero ads, analytics, or telemetry. Yaazh never uploads your audio files or listening history; INTERNET permission is used strictly for optional LRCLIB (lrclib.net) lyrics fetching.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        YaazhDivider()
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Changelog", style = MaterialTheme.typography.titleMedium)
-                        }
+                    }
+                    YaazhSettingsOptionGroup(title = "Release Highlights", contentSpacing = 8.dp) {
                         Text(
                             text = "v$versionName ($buildType): Material 3 theme engine, Media3 + LGPL FFmpeg 7.1.1 native decoding, MediaStore + SAF library scanner, synchronized LRC & LRCLIB lyrics, ID3/FLAC tag editor, native RemoteViews widgets, and UPI sponsor support.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
                 }
             }
 
@@ -297,9 +293,9 @@ fun AboutRoute(
                     expanded = linksExpanded,
                     onToggleExpanded = { linksExpanded = !linksExpanded },
                     icon = Icons.Rounded.Code,
-                    contentSpacing = 0.dp,
-                    contentPadding = PaddingValues(bottom = 8.dp),
+                    contentSpacing = 10.dp,
                 ) {
+                    YaazhSettingsOptionGroup(title = "Repository & Community", contentSpacing = 0.dp) {
                         AboutLinkRow(Icons.Rounded.Code, "Source Code", ProjectMetadata.REPOSITORY_GIT_URL) {
                             openUrl(ProjectMetadata.REPOSITORY_URL)
                         }
@@ -319,6 +315,7 @@ fun AboutRoute(
                         AboutLinkRow(Icons.Rounded.VolunteerActivism, "Contribute", ProjectMetadata.CONTRIBUTE_URL) {
                             openUrl(ProjectMetadata.CONTRIBUTE_URL)
                         }
+                    }
                 }
             }
 
@@ -329,24 +326,26 @@ fun AboutRoute(
                     expanded = licensesExpanded,
                     onToggleExpanded = { licensesExpanded = !licensesExpanded },
                     icon = Icons.Rounded.Favorite,
-                    contentSpacing = 6.dp,
+                    contentSpacing = 10.dp,
                 ) {
-                                val libs = listOf(
-                                    "FFmpeg 7.1.1 (LGPL-2.1-or-later) — libavformat, libavcodec, libswresample, libavutil",
-                                    "AndroidX Media3 ExoPlayer & MediaSession (Apache 2.0)",
-                                    "Kotlin & Kotlinx Coroutines / Serialization (Apache 2.0)",
-                                    "Jetpack Compose, Material 3 & Navigation (Apache 2.0)",
-                                    "AndroidX Room & Jetpack DataStore (Apache 2.0)",
-                                    "Dagger Hilt (Apache 2.0)",
-                                    "Coil Image Loading (Apache 2.0)",
-                                )
-                                libs.forEach { lib ->
-                                    Text(
-                                        text = "• $lib",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                    YaazhSettingsOptionGroup(title = "Third-Party Components", contentSpacing = 6.dp) {
+                        val libs = listOf(
+                            "FFmpeg 7.1.1 (LGPL-2.1-or-later) — libavformat, libavcodec, libswresample, libavutil",
+                            "AndroidX Media3 ExoPlayer & MediaSession (Apache 2.0)",
+                            "Kotlin & Kotlinx Coroutines / Serialization (Apache 2.0)",
+                            "Jetpack Compose, Material 3 & Navigation (Apache 2.0)",
+                            "AndroidX Room & Jetpack DataStore (Apache 2.0)",
+                            "Dagger Hilt (Apache 2.0)",
+                            "Coil Image Loading (Apache 2.0)",
+                        )
+                        libs.forEach { lib ->
+                            Text(
+                                text = "• $lib",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
 

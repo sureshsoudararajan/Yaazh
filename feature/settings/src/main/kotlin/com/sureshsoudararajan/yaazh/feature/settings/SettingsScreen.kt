@@ -76,6 +76,7 @@ import com.sureshsoudararajan.yaazh.core.ui.ProjectMetadata
 import com.sureshsoudararajan.yaazh.core.ui.components.SupportDeveloperCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhSettingsOptionGroup
 import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorActive
 import kotlinx.coroutines.launch
 
@@ -225,6 +226,7 @@ fun SettingsRoute(
                     onToggleExpanded = { playbackExpanded = !playbackExpanded },
                     icon = Icons.Rounded.PlayCircle,
                 ) {
+                    YaazhSettingsOptionGroup(title = "Audio Engine") {
                         Text("Decoder Engine", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -243,23 +245,29 @@ fun SettingsRoute(
                                 )
                             }
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Playback Behavior", contentSpacing = 8.dp) {
                         SettingSwitchRow(
                             title = "Gapless Playback",
                             checked = state.playback.gaplessPlayback,
                             onCheckedChange = viewModel::setGaplessPlayback,
                         )
+                        YaazhDivider()
                         SettingSwitchRow(
                             title = "Remember Last Playback Position",
                             checked = state.playback.rememberLastPosition,
                             onCheckedChange = viewModel::setRememberLastPosition,
                         )
+                        YaazhDivider()
                         SettingSwitchRow(
                             title = "Shake to Skip Track",
                             checked = state.playback.shakeToSkipEnabled,
                             onCheckedChange = viewModel::setShakeToSkip,
                         )
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Focus & Headset", contentSpacing = 8.dp) {
                         Text("Audio Focus Behavior", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -273,7 +281,7 @@ fun SettingsRoute(
                                 )
                             }
                         }
-
+                        YaazhDivider()
                         Text("Headset Plug/Unplug Behavior", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -287,6 +295,7 @@ fun SettingsRoute(
                                 )
                             }
                         }
+                    }
                 }
             }
 
@@ -298,6 +307,7 @@ fun SettingsRoute(
                     onToggleExpanded = { lyricsExpanded = !lyricsExpanded },
                     icon = Icons.Rounded.Lyrics,
                 ) {
+                    YaazhSettingsOptionGroup(title = "Online Lookup & Format", contentSpacing = 8.dp) {
                         SettingSwitchRow(
                             title = "Fetch Lyrics Online (LRCLIB)",
                             checked = state.playback.fetchLyricsOnline,
@@ -308,11 +318,15 @@ fun SettingsRoute(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        YaazhDivider()
                         SettingSwitchRow(
                             title = "Prefer Synced Lyrics (.LRC)",
                             checked = state.playback.preferSyncedLyrics,
                             onCheckedChange = viewModel::setPreferSyncedLyrics,
                         )
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Cache & Library Batch") {
                         val batch = state.lyricsBatchProgress
                         if (batch.isRunning) {
                             LinearProgressIndicator(
@@ -358,6 +372,7 @@ fun SettingsRoute(
                                 }
                             }
                         }
+                    }
                 }
             }
 
@@ -369,11 +384,13 @@ fun SettingsRoute(
                     onToggleExpanded = { libraryExpanded = !libraryExpanded },
                     icon = Icons.Rounded.LibraryMusic,
                 ) {
+                    YaazhSettingsOptionGroup(title = "Scanning & Library") {
                         SettingSwitchRow(
                             title = "Auto-scan Library on Startup",
                             checked = state.playback.autoScanOnStartup,
                             onCheckedChange = viewModel::setAutoScanOnStartup,
                         )
+                        YaazhDivider()
                         Text(
                             text = "Large Audio File Threshold: ${state.playback.largeFileThresholdMb} MB",
                             style = MaterialTheme.typography.bodyMedium,
@@ -399,8 +416,9 @@ fun SettingsRoute(
                                 Text("Stats")
                             }
                         }
+                    }
 
-                        YaazhDivider()
+                    YaazhSettingsOptionGroup(title = "Storage Cache") {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
@@ -416,6 +434,7 @@ fun SettingsRoute(
                                 Text("Clear Cache")
                             }
                         }
+                    }
                 }
             }
 
@@ -437,15 +456,15 @@ fun SettingsRoute(
                     expanded = diagnosticsExpanded,
                     onToggleExpanded = { diagnosticsExpanded = !diagnosticsExpanded },
                     icon = Icons.Rounded.Tune,
-                    contentSpacing = 0.dp,
-                    contentPadding = PaddingValues(bottom = 8.dp),
+                    contentSpacing = 10.dp,
                 ) {
+                    YaazhSettingsOptionGroup(title = "System & Diagnostics", contentSpacing = 0.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showDecoderDialog = true }
-                                .padding(16.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
@@ -478,7 +497,7 @@ fun SettingsRoute(
                                     runCatching { context.startActivity(batterySettings) }
                                         .onFailure { runCatching { context.startActivity(appDetails) } }
                                 }
-                                .padding(16.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
@@ -496,13 +515,15 @@ fun SettingsRoute(
                             }
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
                         }
-                        YaazhDivider()
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Preferences & App", contentSpacing = 0.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showResetDialog = true }
-                                .padding(16.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
@@ -521,7 +542,7 @@ fun SettingsRoute(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(onClick = onOpenAbout)
-                                .padding(16.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
@@ -535,6 +556,7 @@ fun SettingsRoute(
                             }
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
                         }
+                    }
                 }
             }
         }
