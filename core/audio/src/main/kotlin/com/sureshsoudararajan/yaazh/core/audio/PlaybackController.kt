@@ -109,6 +109,7 @@ class PlaybackController @Inject constructor(
     private var restoringSession = false
     private var queueSongs: MutableList<Song> = mutableListOf()
     private var unshuffledQueue: MutableList<Song>? = null
+    private var queueGeneration: Long = 0L
     private var logicalShuffleEnabled = false
     private var windowStartIndex = 0
     private var windowEndExclusive = 0
@@ -306,6 +307,7 @@ class PlaybackController @Inject constructor(
             if (queueSongs.isNotEmpty() || playSongsJob != null) return@launch
             val p = getOrCreatePlayer()
             queueSongs = snapshot.toMutableList()
+            queueGeneration++
             windowStartIndex = start
             windowEndExclusive = end
             lastLogicalIndex = safeIndex
@@ -330,6 +332,7 @@ class PlaybackController @Inject constructor(
         val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
         val snapshot = songs.toList()
         playSongsJob?.cancel()
+        queueGeneration++
         unshuffledQueue = null
         logicalShuffleEnabled = false
         playSongsJob = scope.launch {
@@ -341,6 +344,7 @@ class PlaybackController @Inject constructor(
             if (!ensureServiceStarted()) return@launch
             val p = getOrCreatePlayer()
             queueSongs = snapshot.toMutableList()
+            queueGeneration++
             windowStartIndex = start
             windowEndExclusive = end
             lastLogicalIndex = safeIndex
@@ -364,6 +368,7 @@ class PlaybackController @Inject constructor(
             val curLogical = logicalIndex(p).let { if (it >= 0) it else 0 }
             val insertAt = (curLogical + 1).coerceIn(0, queueSongs.size)
             queueSongs.addAll(insertAt, songs)
+            queueGeneration++
             unshuffledQueue?.addAll(songs)
             if (insertAt in windowStartIndex..windowEndExclusive) {
                 val localInsert = (insertAt - windowStartIndex).coerceIn(0, p.mediaItemCount)
@@ -388,6 +393,7 @@ class PlaybackController @Inject constructor(
             }
             val oldSize = queueSongs.size
             queueSongs.addAll(songs)
+            queueGeneration++
             unshuffledQueue?.addAll(songs)
             if (windowEndExclusive == oldSize) {
                 val capacityLeft = (windowStartIndex + MAX_WINDOW_ITEMS - oldSize).coerceAtLeast(0)
@@ -407,6 +413,7 @@ class PlaybackController @Inject constructor(
             val p = player ?: return@launch
             if (index in queueSongs.indices) {
                 val removed = queueSongs.removeAt(index)
+                queueGeneration++
                 unshuffledQueue?.remove(removed)
                 if (index in windowStartIndex until windowEndExclusive) {
                     val localIdx = index - windowStartIndex
@@ -437,6 +444,7 @@ class PlaybackController @Inject constructor(
                 val curLogical = logicalIndex(p)
                 val moved = queueSongs.removeAt(fromIndex)
                 queueSongs.add(toIndex, moved)
+                queueGeneration++
                 val newCurLogical = when {
                     curLogical < 0 -> -1
                     fromIndex == curLogical -> toIndex
@@ -480,6 +488,7 @@ class PlaybackController @Inject constructor(
                 }
             }
             if (!changed) return@launch
+            queueGeneration++
             if (queueSongs.isEmpty()) {
                 windowStartIndex = 0
                 windowEndExclusive = 0
@@ -519,6 +528,7 @@ class PlaybackController @Inject constructor(
             playSongsJob?.cancel()
             val p = player ?: return@launch
             queueSongs.clear()
+            queueGeneration++
             unshuffledQueue = null
             logicalShuffleEnabled = false
             windowStartIndex = 0
@@ -672,32 +682,33 @@ class PlaybackController @Inject constructor(
                 return@launch
             }
             val newShuffle = !logicalShuffleEnabled
-            logicalShuffleEnabled = newShuffle
-            p.shuffleModeEnabled = false
             val curIdx = logicalIndex(p)
             val currentSong = queueSongs.getOrNull(curIdx)
             if (newShuffle) {
                 val baseSnapshot = queueSongs.toList()
+                val startGen = queueGeneration
+                val shuffled = shuffleQueueSnapshotIfUnchanged(
+                    baseSnapshot = baseSnapshot,
+                    currentIndex = curIdx,
+                    startGeneration = startGen,
+                    currentGeneration = { queueGeneration },
+                    defaultDispatcher = dispatchers.default,
+                ) ?: return@launch
                 unshuffledQueue = baseSnapshot.toMutableList()
-                val shuffled = withContext(dispatchers.default) {
-                    if (currentSong != null) {
-                        val rest = baseSnapshot.filterIndexed { i, _ -> i != curIdx }.shuffled()
-                        mutableListOf(currentSong).apply { addAll(rest) }
-                    } else {
-                        baseSnapshot.shuffled().toMutableList()
-                    }
-                }
-                // Guard against queue replacement while shuffling in background
-                if (queueSongs.size == baseSnapshot.size) {
-                    queueSongs = shuffled
-                    val anchorIdx = if (currentSong != null) 0 else -1
-                    reanchorWindowAroundCurrentItem(p, anchorIdx)
-                }
+                logicalShuffleEnabled = true
+                p.shuffleModeEnabled = false
+                queueSongs = shuffled
+                queueGeneration++
+                val anchorIdx = if (currentSong != null) 0 else -1
+                reanchorWindowAroundCurrentItem(p, anchorIdx)
             } else {
+                logicalShuffleEnabled = false
+                p.shuffleModeEnabled = false
                 val original = unshuffledQueue?.toMutableList()
                 unshuffledQueue = null
                 if (original != null) {
                     queueSongs = original
+                    queueGeneration++
                     val restoredIdx = currentSong?.let { cur ->
                         queueSongs.indexOfFirst { it.id == cur.id && it.filePath == cur.filePath }
                     } ?: -1
@@ -857,6 +868,7 @@ class PlaybackController @Inject constructor(
             }
         }
         if (changed) {
+            queueGeneration++
             _playbackState.update { state ->
                 val newCurrent = if (state.currentSong?.id == updatedSong.id) updatedSong else state.currentSong
                 state.copy(currentSong = newCurrent, queue = queueSongs.toList())
@@ -1595,4 +1607,28 @@ internal fun choosePreviousStep(
         logicalIndex > 0 -> SkipStep.JumpLogical(logicalIndex - 1)
         else -> SkipStep.None
     }
+}
+
+/**
+ * Computes a shuffled queue snapshot on [defaultDispatcher] keeping the current song at index 0,
+ * returning `null` if the queue generation changed while shuffling so a replacement queue
+ * (even of identical length) is never overwritten by stale tracks.
+ */
+internal suspend fun shuffleQueueSnapshotIfUnchanged(
+    baseSnapshot: List<Song>,
+    currentIndex: Int,
+    startGeneration: Long,
+    currentGeneration: () -> Long,
+    defaultDispatcher: CoroutineDispatcher,
+): MutableList<Song>? {
+    val currentSong = baseSnapshot.getOrNull(currentIndex)
+    val shuffled = withContext(defaultDispatcher) {
+        if (currentSong != null) {
+            val rest = baseSnapshot.filterIndexed { i, _ -> i != currentIndex }.shuffled()
+            mutableListOf(currentSong).apply { addAll(rest) }
+        } else {
+            baseSnapshot.shuffled().toMutableList()
+        }
+    }
+    return if (startGeneration == currentGeneration()) shuffled else null
 }
