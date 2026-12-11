@@ -53,7 +53,9 @@ class YaazhApplication : Application() {
                         old.currentSong?.album == new.currentSong?.album &&
                         old.currentSong?.audioFormat == new.currentSong?.audioFormat &&
                         old.currentSong?.artworkUri == new.currentSong?.artworkUri &&
-                        old.isPlaying == new.isPlaying
+                        old.isPlaying == new.isPlaying &&
+                        old.canSkipPrevious == new.canSkipPrevious &&
+                        old.canSkipNext == new.canSkipNext
                 },
                 preferencesRepository.appearancePreferences.distinctUntilChanged { old, new ->
                     old.widgetThemeStyle == new.widgetThemeStyle &&

@@ -134,4 +134,40 @@ class YaazhWidgetTest {
         assertTrue(shouldOpenAppForWidgetPlay(paused, isServiceActive = true, sdkInt = Build.VERSION_CODES.S))
         assertFalse(shouldOpenAppForWidgetPlay(paused, isServiceActive = true, sdkInt = Build.VERSION_CODES.Q))
     }
+
+    @Test
+    fun `widgets disable and grey out previous and next skip buttons according to playback bounds`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val song = Song(id = 9L, title = "Solo Track", artist = "Artist", album = "Album", durationMs = 120_000L, contentUri = "content://9")
+        val singleSongState = PlaybackState(
+            currentSong = song,
+            queue = listOf(song),
+            currentIndex = 0,
+            isPlaying = true,
+            canSkipPrevious = false,
+            canSkipNext = false,
+        )
+        val appearance = AppearancePreferences(widgetShowPreviousButton = true)
+
+        val compactDisabled = YaazhWidgetUpdater.buildCompactRemoteViews(context, singleSongState, appearance, null, isServiceActive = true)
+            .apply(context, FrameLayout(context))
+        assertFalse(compactDisabled.findViewById<View>(R.id.widget_btn_prev).isEnabled)
+        assertFalse(compactDisabled.findViewById<View>(R.id.widget_btn_next).isEnabled)
+
+        val largeDisabled = YaazhWidgetUpdater.buildLargeRemoteViews(context, singleSongState, appearance, null, isServiceActive = true)
+            .apply(context, FrameLayout(context))
+        assertFalse(largeDisabled.findViewById<View>(R.id.widget_btn_prev).isEnabled)
+        assertFalse(largeDisabled.findViewById<View>(R.id.widget_btn_next).isEnabled)
+
+        val enabledState = singleSongState.copy(canSkipPrevious = true, canSkipNext = true)
+        val compactEnabled = YaazhWidgetUpdater.buildCompactRemoteViews(context, enabledState, appearance, null, isServiceActive = true)
+            .apply(context, FrameLayout(context))
+        assertTrue(compactEnabled.findViewById<View>(R.id.widget_btn_prev).isEnabled)
+        assertTrue(compactEnabled.findViewById<View>(R.id.widget_btn_next).isEnabled)
+
+        val largeEnabled = YaazhWidgetUpdater.buildLargeRemoteViews(context, enabledState, appearance, null, isServiceActive = true)
+            .apply(context, FrameLayout(context))
+        assertTrue(largeEnabled.findViewById<View>(R.id.widget_btn_prev).isEnabled)
+        assertTrue(largeEnabled.findViewById<View>(R.id.widget_btn_next).isEnabled)
+    }
 }

@@ -6,21 +6,32 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArraySet
 import javax.inject.Inject
 
 /**
@@ -37,6 +48,8 @@ class YaazhMediaSessionService : MediaLibraryService() {
     lateinit var playbackController: PlaybackController
 
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var sessionPlayer: YaazhSessionPlayer? = null
+    private var serviceScope: CoroutineScope? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -52,7 +65,9 @@ class YaazhMediaSessionService : MediaLibraryService() {
         setMediaNotificationProvider(notificationProvider)
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
 
-        val player = playbackController.getOrCreatePlayer()
+        val rawPlayer = playbackController.getOrCreatePlayer()
+        val wrappedPlayer = YaazhSessionPlayer(rawPlayer)
+        sessionPlayer = wrappedPlayer
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -65,13 +80,31 @@ class YaazhMediaSessionService : MediaLibraryService() {
             )
         }
 
-        val builder = MediaLibrarySession.Builder(this, player, LibrarySessionCallback())
+        val builder = MediaLibrarySession.Builder(this, wrappedPlayer, LibrarySessionCallback())
         if (sessionActivityPendingIntent != null) {
             builder.setSessionActivity(sessionActivityPendingIntent)
         }
         val session = builder.build()
+        session.setSessionExtras(
+            Bundle().apply {
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
+            },
+        )
         mediaLibrarySession = session
         addSession(session)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        serviceScope = scope
+        scope.launch {
+            playbackController.playbackState
+                .map { it.canSkipPrevious to it.canSkipNext }
+                .distinctUntilChanged()
+                .collect {
+                    wrappedPlayer.notifyCommandsUpdated()
+                    triggerNotificationUpdate()
+                }
+        }
         triggerNotificationUpdate()
     }
 
@@ -162,13 +195,90 @@ class YaazhMediaSessionService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        serviceScope?.cancel()
+        serviceScope = null
         mediaLibrarySession?.let { session ->
             removeSession(session)
             session.release()
         }
         mediaLibrarySession = null
+        sessionPlayer = null
         playbackController.onServiceDestroyed()
         super.onDestroy()
+    }
+
+    private inner class YaazhSessionPlayer(
+        wrappedPlayer: Player,
+    ) : ForwardingPlayer(wrappedPlayer) {
+        private val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
+
+        override fun addListener(listener: Player.Listener) {
+            sessionListeners.add(listener)
+            super.addListener(listener)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            sessionListeners.remove(listener)
+            super.removeListener(listener)
+        }
+
+        override fun getAvailableCommands(): Player.Commands {
+            val state = playbackController.playbackState.value
+            val base = super.getAvailableCommands()
+            val baseIds = buildSet(base.size()) {
+                for (i in 0 until base.size()) {
+                    add(base.get(i))
+                }
+            }
+            val filteredIds = filterSessionCommandIds(
+                baseCommands = baseIds,
+                canSkipPrevious = state.canSkipPrevious,
+                canSkipNext = state.canSkipNext,
+            )
+            return Player.Commands.Builder().apply {
+                filteredIds.forEach(::add)
+            }.build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean =
+            availableCommands.contains(command)
+
+        override fun hasPreviousMediaItem(): Boolean =
+            playbackController.playbackState.value.canSkipPrevious
+
+        override fun hasNextMediaItem(): Boolean =
+            playbackController.playbackState.value.canSkipNext
+
+        override fun seekToPrevious() {
+            if (playbackController.playbackState.value.canSkipPrevious) {
+                playbackController.skipToPrevious()
+            }
+        }
+
+        override fun seekToPreviousMediaItem() {
+            if (playbackController.playbackState.value.canSkipPrevious) {
+                playbackController.skipToPrevious()
+            }
+        }
+
+        override fun seekToNext() {
+            if (playbackController.playbackState.value.canSkipNext) {
+                playbackController.skipToNext()
+            }
+        }
+
+        override fun seekToNextMediaItem() {
+            if (playbackController.playbackState.value.canSkipNext) {
+                playbackController.skipToNext()
+            }
+        }
+
+        fun notifyCommandsUpdated() {
+            val updated = availableCommands
+            sessionListeners.forEach { listener ->
+                listener.onAvailableCommandsChanged(updated)
+            }
+        }
     }
 
     private inner class LibrarySessionCallback : MediaLibrarySession.Callback {
@@ -211,6 +321,29 @@ class YaazhMediaSessionService : MediaLibraryService() {
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "yaazh_playback_channel"
     }
+}
+
+internal fun filterSessionCommandIds(
+    baseCommands: Set<Int>,
+    canSkipPrevious: Boolean,
+    canSkipNext: Boolean,
+): Set<Int> {
+    val result = baseCommands.toMutableSet()
+    if (canSkipPrevious) {
+        result += Player.COMMAND_SEEK_TO_PREVIOUS
+        result += Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+    } else {
+        result -= Player.COMMAND_SEEK_TO_PREVIOUS
+        result -= Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+    }
+    if (canSkipNext) {
+        result += Player.COMMAND_SEEK_TO_NEXT
+        result += Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+    } else {
+        result -= Player.COMMAND_SEEK_TO_NEXT
+        result -= Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+    }
+    return result
 }
 
 internal fun shouldStopServiceOnTaskRemoved(

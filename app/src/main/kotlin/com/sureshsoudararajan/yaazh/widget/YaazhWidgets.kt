@@ -56,6 +56,7 @@ object WidgetActions {
     const val ACTION_TOGGLE_PLAY = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_TOGGLE_PLAY"
     const val ACTION_NEXT = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_NEXT"
     const val ACTION_PREVIOUS = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_PREVIOUS"
+    const val ACTION_DISABLED_NOOP = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_DISABLED_NOOP"
     const val ACTION_PLAY_FROM_WIDGET = "com.sureshsoudararajan.yaazh.ACTION_PLAY_FROM_WIDGET"
 }
 
@@ -579,14 +580,19 @@ object YaazhWidgetUpdater {
         val prevSizePx = (36f * density).roundToInt()
         rv.setViewVisibility(R.id.widget_btn_prev, if (style.showPrev) View.VISIBLE else View.GONE)
         if (style.showPrev) {
-            rv.setImageViewBitmap(
-                R.id.widget_btn_prev_bg,
-                renderCircleBitmap(prevSizePx, style.controlBtnArgb),
-            )
-            setCrispVectorIcon(rv, R.id.widget_btn_prev_icon, R.drawable.ic_widget_prev, style.titleArgb)
-            rv.setOnClickPendingIntent(
-                R.id.widget_btn_prev,
-                broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_PREVIOUS, 101),
+            bindWidgetSkipButton(
+                context = context,
+                rv = rv,
+                buttonId = R.id.widget_btn_prev,
+                bgId = R.id.widget_btn_prev_bg,
+                iconId = R.id.widget_btn_prev_icon,
+                iconRes = R.drawable.ic_widget_prev,
+                sizePx = prevSizePx,
+                style = style,
+                enabled = state.canSkipPrevious,
+                receiverClass = YaazhCompactWidgetReceiver::class.java,
+                action = WidgetActions.ACTION_PREVIOUS,
+                requestCode = 101,
             )
         }
 
@@ -610,14 +616,19 @@ object YaazhWidgetUpdater {
             },
         )
 
-        rv.setImageViewBitmap(
-            R.id.widget_btn_next_bg,
-            renderCircleBitmap(prevSizePx, style.controlBtnArgb),
-        )
-        setCrispVectorIcon(rv, R.id.widget_btn_next_icon, R.drawable.ic_widget_next, style.titleArgb)
-        rv.setOnClickPendingIntent(
-            R.id.widget_btn_next,
-            broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_NEXT, 103),
+        bindWidgetSkipButton(
+            context = context,
+            rv = rv,
+            buttonId = R.id.widget_btn_next,
+            bgId = R.id.widget_btn_next_bg,
+            iconId = R.id.widget_btn_next_icon,
+            iconRes = R.drawable.ic_widget_next,
+            sizePx = prevSizePx,
+            style = style,
+            enabled = state.canSkipNext,
+            receiverClass = YaazhCompactWidgetReceiver::class.java,
+            action = WidgetActions.ACTION_NEXT,
+            requestCode = 103,
         )
 
         rv.setOnClickPendingIntent(R.id.widget_root, launchAppIntent(context, 100))
@@ -702,14 +713,19 @@ object YaazhWidgetUpdater {
         val ctrlSizePx = (40f * density).roundToInt()
         rv.setViewVisibility(R.id.widget_btn_prev, if (style.showPrev) View.VISIBLE else View.GONE)
         if (style.showPrev) {
-            rv.setImageViewBitmap(
-                R.id.widget_btn_prev_bg,
-                renderCircleBitmap(ctrlSizePx, style.controlBtnArgb),
-            )
-            setCrispVectorIcon(rv, R.id.widget_btn_prev_icon, R.drawable.ic_widget_prev, style.titleArgb)
-            rv.setOnClickPendingIntent(
-                R.id.widget_btn_prev,
-                broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_PREVIOUS, 201),
+            bindWidgetSkipButton(
+                context = context,
+                rv = rv,
+                buttonId = R.id.widget_btn_prev,
+                bgId = R.id.widget_btn_prev_bg,
+                iconId = R.id.widget_btn_prev_icon,
+                iconRes = R.drawable.ic_widget_prev,
+                sizePx = ctrlSizePx,
+                style = style,
+                enabled = state.canSkipPrevious,
+                receiverClass = YaazhLargeWidgetReceiver::class.java,
+                action = WidgetActions.ACTION_PREVIOUS,
+                requestCode = 201,
             )
         }
 
@@ -741,14 +757,19 @@ object YaazhWidgetUpdater {
             },
         )
 
-        rv.setImageViewBitmap(
-            R.id.widget_btn_next_bg,
-            renderCircleBitmap(ctrlSizePx, style.controlBtnArgb),
-        )
-        setCrispVectorIcon(rv, R.id.widget_btn_next_icon, R.drawable.ic_widget_next, style.titleArgb)
-        rv.setOnClickPendingIntent(
-            R.id.widget_btn_next,
-            broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_NEXT, 203),
+        bindWidgetSkipButton(
+            context = context,
+            rv = rv,
+            buttonId = R.id.widget_btn_next,
+            bgId = R.id.widget_btn_next_bg,
+            iconId = R.id.widget_btn_next_icon,
+            iconRes = R.drawable.ic_widget_next,
+            sizePx = ctrlSizePx,
+            style = style,
+            enabled = state.canSkipNext,
+            receiverClass = YaazhLargeWidgetReceiver::class.java,
+            action = WidgetActions.ACTION_NEXT,
+            requestCode = 203,
         )
 
         rv.setOnClickPendingIntent(R.id.widget_root, launchAppIntent(context, 200))
@@ -796,6 +817,46 @@ object YaazhWidgetUpdater {
             requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun bindWidgetSkipButton(
+        context: Context,
+        rv: RemoteViews,
+        @IdRes buttonId: Int,
+        @IdRes bgId: Int,
+        @IdRes iconId: Int,
+        @DrawableRes iconRes: Int,
+        sizePx: Int,
+        style: ResolvedWidgetColors,
+        enabled: Boolean,
+        receiverClass: Class<*>,
+        action: String,
+        requestCode: Int,
+    ) {
+        val bgArgb = if (enabled) {
+            style.controlBtnArgb
+        } else {
+            ColorUtils.setAlphaComponent(
+                style.controlBtnArgb,
+                (Color.alpha(style.controlBtnArgb) * 0.45f).roundToInt().coerceIn(0, 255),
+            )
+        }
+        val iconTint = if (enabled) {
+            style.titleArgb
+        } else {
+            ColorUtils.setAlphaComponent(style.titleArgb, 97)
+        }
+        rv.setImageViewBitmap(bgId, renderCircleBitmap(sizePx, bgArgb))
+        setCrispVectorIcon(rv, iconId, iconRes, iconTint)
+        rv.setBoolean(buttonId, "setEnabled", enabled)
+        rv.setOnClickPendingIntent(
+            buttonId,
+            if (enabled) {
+                broadcastIntent(context, receiverClass, action, requestCode)
+            } else {
+                broadcastIntent(context, receiverClass, WidgetActions.ACTION_DISABLED_NOOP, requestCode)
+            },
         )
     }
 }

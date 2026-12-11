@@ -100,6 +100,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -146,6 +147,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
@@ -163,6 +165,14 @@ fun NowPlayingRoute(
     val song = playback.currentSong
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun showTransientMessage(message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let {
@@ -399,11 +409,15 @@ fun NowPlayingRoute(
                     isPlaying = playback.isPlaying,
                     shuffleEnabled = playback.shuffleEnabled,
                     repeatMode = playback.repeatMode,
+                    canSkipPrevious = playback.canSkipPrevious,
+                    canSkipNext = playback.canSkipNext,
                     sleepTimerRemainingMs = playback.sleepTimerRemainingMs,
                     onSeekTo = viewModel::seekTo,
                     onTogglePlayPause = viewModel::togglePlayPause,
                     onPrevious = viewModel::skipToPrevious,
                     onNext = viewModel::skipToNext,
+                    onDisabledPrevious = { showTransientMessage("No previous song") },
+                    onDisabledNext = { showTransientMessage("No next song") },
                     onToggleShuffle = viewModel::toggleShuffle,
                     onCycleRepeat = viewModel::cycleRepeatMode,
                     onToggleFavorite = viewModel::toggleFavorite,
@@ -510,11 +524,15 @@ private fun NowPlayingBody(
     isPlaying: Boolean,
     shuffleEnabled: Boolean,
     repeatMode: RepeatMode,
+    canSkipPrevious: Boolean,
+    canSkipNext: Boolean,
     sleepTimerRemainingMs: Long?,
     onSeekTo: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onDisabledPrevious: () -> Unit,
+    onDisabledNext: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -657,11 +675,20 @@ private fun NowPlayingBody(
                     tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) {
+            IconButton(
+                onClick = {
+                    if (canSkipPrevious) onPrevious() else onDisabledPrevious()
+                },
+                modifier = Modifier.size(52.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipPrevious,
-                    contentDescription = "Previous",
-                    tint = MaterialTheme.colorScheme.onBackground,
+                    contentDescription = if (canSkipPrevious) "Previous" else "Previous (disabled)",
+                    tint = if (canSkipPrevious) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    },
                     modifier = Modifier.size(34.dp),
                 )
             }
@@ -676,11 +703,20 @@ private fun NowPlayingBody(
                     modifier = Modifier.size(36.dp),
                 )
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
+            IconButton(
+                onClick = {
+                    if (canSkipNext) onNext() else onDisabledNext()
+                },
+                modifier = Modifier.size(52.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "Next",
-                    tint = MaterialTheme.colorScheme.onBackground,
+                    contentDescription = if (canSkipNext) "Next" else "Next (disabled)",
+                    tint = if (canSkipNext) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    },
                     modifier = Modifier.size(34.dp),
                 )
             }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import com.sureshsoudararajan.yaazh.feature.settings.SettingsRoute
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 sealed interface ShortcutDestination {
     data object SEARCH : ShortcutDestination
@@ -104,6 +106,7 @@ fun YaazhAppShell(
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val topLevelRoutes = remember { TopLevelDestination.entries.map { it.route }.toSet() }
@@ -263,6 +266,12 @@ fun YaazhAppShell(
                     playbackStateFlow = playbackStateFlow,
                     onTogglePlayPause = onTogglePlayPause,
                     onNextTrack = onNextTrack,
+                    onDisabledNext = {
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar("No next song")
+                        }
+                    },
                     onClick = { navController.navigate(YaazhRoutes.NOW_PLAYING) },
                 )
                 NavigationBar {
@@ -318,6 +327,7 @@ private fun MiniPlayerOverlay(
     playbackStateFlow: StateFlow<PlaybackState>,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
+    onDisabledNext: () -> Unit,
     onClick: () -> Unit,
 ) {
     val playbackState by playbackStateFlow.collectAsStateWithLifecycle()
@@ -326,6 +336,7 @@ private fun MiniPlayerOverlay(
             playbackState = playbackState,
             onTogglePlayPause = onTogglePlayPause,
             onNext = onNextTrack,
+            onDisabledNext = onDisabledNext,
             onClick = onClick,
         )
     }
