@@ -63,6 +63,7 @@ class PlaybackRepositoryImpl @Inject constructor(
 
     override val playbackState: Flow<PlaybackState> = controller.playbackState
     override val decoderDiagnostics: Flow<DecoderDiagnostics> = controller.diagnostics
+    override val isServiceActive: Flow<Boolean> = controller.serviceActiveFlow
     override fun observeAccuratePosition(intervalMs: Long): Flow<Long> =
         controller.observeAccuratePosition(intervalMs)
 

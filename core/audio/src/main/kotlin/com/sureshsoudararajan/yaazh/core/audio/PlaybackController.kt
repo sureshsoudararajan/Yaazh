@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -100,6 +101,11 @@ class PlaybackController @Inject constructor(
     private var player: ExoPlayer? = null
     @Volatile
     private var serviceStarted = false
+    private val _serviceActive = MutableStateFlow(false)
+    val serviceActiveFlow: StateFlow<Boolean> = _serviceActive.asStateFlow()
+    val isServiceActive: Boolean
+        get() = serviceStarted
+    private var restoringSession = false
     private var queueSongs: MutableList<Song> = mutableListOf()
     private var unshuffledQueue: MutableList<Song>? = null
     private var logicalShuffleEnabled = false
@@ -113,14 +119,14 @@ class PlaybackController @Inject constructor(
     private var fadeJob: Job? = null
 
     private var onPlaybackRecorded: ((Song, Long) -> Unit)? = null
-    private var onPositionSaved: ((Long, Long) -> Unit)? = null
+    private var onPositionSaved: ((Long, Long, List<Long>?) -> Unit)? = null
     private var onListeningTimeAdded: ((Long, Long) -> Unit)? = null
     private var listeningStartElapsedMs: Long = 0L
     private var activeListeningSongId: Long = 0L
 
     fun setPlaybackCallbacks(
         onRecorded: (Song, Long) -> Unit,
-        onPositionSave: (Long, Long) -> Unit,
+        onPositionSave: (Long, Long, List<Long>?) -> Unit,
         onListeningTime: ((Long, Long) -> Unit)? = null,
     ) {
         onPlaybackRecorded = onRecorded
@@ -297,18 +303,21 @@ class PlaybackController @Inject constructor(
                 snapshot.subList(start, end).map { it.toMediaItem() }
             }
             if (queueSongs.isNotEmpty() || playSongsJob != null) return@launch
-            if (autoPlay) {
-                ensureServiceStarted()
-            }
+            val canStart = if (autoPlay) ensureServiceStarted() else true
             val p = getOrCreatePlayer()
             queueSongs = snapshot.toMutableList()
             windowStartIndex = start
             windowEndExclusive = end
             lastLogicalIndex = safeIndex
-            p.shuffleModeEnabled = false
-            p.setMediaItems(mediaItems, safeIndex - start, safePos)
-            p.prepare()
-            if (autoPlay) {
+            restoringSession = true
+            try {
+                p.shuffleModeEnabled = false
+                p.setMediaItems(mediaItems, safeIndex - start, safePos)
+                p.prepare()
+            } finally {
+                restoringSession = false
+            }
+            if (autoPlay && canStart) {
                 fadeInAndPlay(p)
             }
             syncStateFromPlayer(p, explicitPositionMs = safePos)
@@ -338,6 +347,7 @@ class PlaybackController @Inject constructor(
             p.setMediaItems(mediaItems, safeIndex - start, 0L)
             p.prepare()
             fadeInAndPlay(p)
+            persistSession(p, includeQueue = true, explicitPosMs = 0L)
             syncStateFromPlayer(p)
         }
     }
@@ -363,6 +373,7 @@ class PlaybackController @Inject constructor(
                 windowEndExclusive += songs.size
             }
             syncStateFromPlayer(p)
+            persistSession(p, includeQueue = true)
         }
     }
 
@@ -386,6 +397,7 @@ class PlaybackController @Inject constructor(
                 }
             }
             syncStateFromPlayer(p)
+            persistSession(p, includeQueue = true)
         }
     }
 
@@ -412,6 +424,7 @@ class PlaybackController @Inject constructor(
                     windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
                 }
                 syncStateFromPlayer(p)
+                persistSession(p, includeQueue = true)
             }
         }
     }
@@ -439,6 +452,7 @@ class PlaybackController @Inject constructor(
                 }
                 lastLogicalIndex = logicalIndex(p)
                 syncStateFromPlayer(p)
+                persistSession(p, includeQueue = true)
             }
         }
     }
@@ -474,7 +488,8 @@ class PlaybackController @Inject constructor(
             if (p.isPlaying) {
                 fadeOutAndPause(p)
             } else {
-                ensureServiceStarted()
+                if (p.mediaItemCount == 0 && queueSongs.isEmpty()) return@launch
+                if (!ensureServiceStarted()) return@launch
                 if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
                     p.prepare()
                 }
@@ -485,8 +500,9 @@ class PlaybackController @Inject constructor(
 
     fun play() {
         scope.launch {
-            ensureServiceStarted()
             val p = getOrCreatePlayer()
+            if (p.mediaItemCount == 0 && queueSongs.isEmpty()) return@launch
+            if (!ensureServiceStarted()) return@launch
             if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
                 p.prepare()
             }
@@ -510,6 +526,7 @@ class PlaybackController @Inject constructor(
                 }
                 p.seekTo(target)
                 _playbackState.update { it.copy(positionMs = target) }
+                persistSession(p, includeQueue = false, explicitPosMs = target)
             }
         }
     }
@@ -610,6 +627,7 @@ class PlaybackController @Inject constructor(
             }
             lastLogicalIndex = logicalIndex(p)
             syncStateFromPlayer(p)
+            persistSession(p, includeQueue = true)
         }
     }
 
@@ -731,6 +749,7 @@ class PlaybackController @Inject constructor(
         unregisterHeadsetDeviceCallback()
         updateShakeSensorState(isPlaying = false)
         serviceStarted = false
+        _serviceActive.value = false
         audioEffectsController.releaseEffects()
         player?.removeListener(playerListener)
         player?.release()
@@ -798,11 +817,21 @@ class PlaybackController @Inject constructor(
     }
 
     private fun saveCurrentPositionIfEnabled(p: ExoPlayer) {
-        if (playbackPreferences.rememberLastPosition) {
-            queueSongs.getOrNull(logicalIndex(p))?.let { current ->
-                onPositionSaved?.invoke(current.id, p.currentPosition.coerceAtLeast(0L))
-            }
-        }
+        persistSession(p, includeQueue = true)
+    }
+
+    private fun persistSession(
+        p: ExoPlayer,
+        includeQueue: Boolean,
+        explicitPosMs: Long? = null,
+    ) {
+        if (restoringSession) return
+        val current = queueSongs.getOrNull(logicalIndex(p)) ?: return
+        if (current.id <= 0L) return
+        val rawPos = (explicitPosMs ?: p.currentPosition).coerceAtLeast(0L)
+        val posToSave = if (playbackPreferences.rememberLastPosition) rawPos else 0L
+        val queueIds = if (includeQueue) queueSongs.map { it.id }.filter { it > 0L } else null
+        onPositionSaved?.invoke(current.id, posToSave, queueIds)
     }
 
     private fun shouldPauseOnUnplug(behavior: HeadsetBehavior): Boolean =
@@ -878,25 +907,34 @@ class PlaybackController @Inject constructor(
 
     fun onServiceCreated() {
         serviceStarted = true
+        _serviceActive.value = true
     }
 
     fun onServiceDestroyed() {
+        player?.let { persistSession(it, includeQueue = true) }
         serviceStarted = false
+        _serviceActive.value = false
     }
 
-    private fun ensureServiceStarted() {
-        if (serviceStarted) return
+    private fun ensureServiceStarted(): Boolean {
+        if (serviceStarted) return true
         val intent = Intent(context, YaazhMediaSessionService::class.java)
-        val started = runCatching {
-            context.startService(intent)
+        val started = try {
+            ContextCompat.startForegroundService(context, intent)
             true
-        }.getOrElse {
-            runCatching {
-                ContextCompat.startForegroundService(context, intent)
-                true
-            }.getOrDefault(false)
+        } catch (t: Throwable) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                t is android.app.ForegroundServiceStartNotAllowedException
+            ) {
+                Log.w("PlaybackController", "Foreground service start blocked by Android 12+ limits", t)
+            } else {
+                Log.w("PlaybackController", "Unable to start YaazhMediaSessionService: ${t.message}", t)
+            }
+            false
         }
         serviceStarted = started
+        _serviceActive.value = started
+        return started
     }
 
     private fun applyReplayGainForCurrentSong() {
@@ -946,11 +984,9 @@ class PlaybackController @Inject constructor(
                 }
 
                 val now = System.currentTimeMillis()
-                if (playbackPreferences.rememberLastPosition && now - lastPositionSavedAtMs >= 10_000L) {
+                if (now - lastPositionSavedAtMs >= 10_000L) {
                     lastPositionSavedAtMs = now
-                    queueSongs.getOrNull(idx)?.let { current ->
-                        onPositionSaved?.invoke(current.id, pos)
-                    }
+                    persistSession(p, includeQueue = false, explicitPosMs = pos)
                 }
                 val elapsedNow = SystemClock.elapsedRealtime()
                 if (elapsedNow - lastListeningFlushAtMs >= 10_000L) {
@@ -1162,6 +1198,9 @@ class PlaybackController @Inject constructor(
                 lastLogicalIndex = logicalIndex(p)
                 applyReplayGainForCurrentSong()
                 syncStateFromPlayer(p)
+                if (!restoringSession) {
+                    persistSession(p, includeQueue = false)
+                }
                 queueSongs.getOrNull(logicalIndex(p))?.let { song ->
                     onPlaybackRecorded?.invoke(song, 0L)
                 }

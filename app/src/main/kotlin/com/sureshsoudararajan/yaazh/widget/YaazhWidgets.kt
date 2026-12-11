@@ -17,6 +17,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
@@ -31,6 +32,7 @@ import com.sureshsoudararajan.yaazh.core.model.AppearancePreferences
 import com.sureshsoudararajan.yaazh.core.model.PlaybackState
 import com.sureshsoudararajan.yaazh.core.model.ThemeMode
 import com.sureshsoudararajan.yaazh.core.model.WidgetThemeStyle
+import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -54,6 +56,7 @@ object WidgetActions {
     const val ACTION_TOGGLE_PLAY = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_TOGGLE_PLAY"
     const val ACTION_NEXT = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_NEXT"
     const val ACTION_PREVIOUS = "com.sureshsoudararajan.yaazh.ACTION_WIDGET_PREVIOUS"
+    const val ACTION_PLAY_FROM_WIDGET = "com.sureshsoudararajan.yaazh.ACTION_PLAY_FROM_WIDGET"
 }
 
 @EntryPoint
@@ -61,6 +64,7 @@ object WidgetActions {
 interface WidgetEntryPoint {
     fun playbackController(): PlaybackController
     fun preferencesRepository(): PreferencesRepository
+    fun libraryRepository(): LibraryRepository
 }
 
 internal data class ResolvedWidgetColors(
@@ -376,11 +380,18 @@ object YaazhWidgetUpdater {
                 val entry = EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
                 val controller = entry.playbackController()
                 val beforeState = controller.playbackState.value
-                withContext(Dispatchers.Main) {
-                    when (action) {
-                        WidgetActions.ACTION_TOGGLE_PLAY -> controller.togglePlayPause()
-                        WidgetActions.ACTION_NEXT -> controller.skipToNext()
-                        WidgetActions.ACTION_PREVIOUS -> controller.skipToPrevious()
+                if (action == WidgetActions.ACTION_TOGGLE_PLAY &&
+                    beforeState.queue.isEmpty() &&
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                ) {
+                    entry.libraryRepository().restoreLastPlayback(autoPlayOverride = true)
+                } else {
+                    withContext(Dispatchers.Main) {
+                        when (action) {
+                            WidgetActions.ACTION_TOGGLE_PLAY -> controller.togglePlayPause()
+                            WidgetActions.ACTION_NEXT -> controller.skipToNext()
+                            WidgetActions.ACTION_PREVIOUS -> controller.skipToPrevious()
+                        }
                     }
                 }
                 val isPlaybackCommand = action == WidgetActions.ACTION_TOGGLE_PLAY ||
@@ -398,7 +409,7 @@ object YaazhWidgetUpdater {
                     controller.playbackState.value
                 }
                 val appearance = entry.preferencesRepository().appearancePreferences.first()
-                updateAllNow(appCtx, state, appearance)
+                updateAllNow(appCtx, state, appearance, controller.isServiceActive)
             } catch (t: Throwable) {
                 Log.e("YaazhWidget", "Broadcast action $action failed", t)
             } finally {
@@ -415,9 +426,10 @@ object YaazhWidgetUpdater {
             try {
                 val appCtx = context.applicationContext
                 val entry = EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
-                val state = entry.playbackController().playbackState.value
+                val controller = entry.playbackController()
+                val state = controller.playbackState.value
                 val appearance = entry.preferencesRepository().appearancePreferences.first()
-                updateAllNow(appCtx, state, appearance)
+                updateAllNow(appCtx, state, appearance, controller.isServiceActive)
             } catch (t: Throwable) {
                 Log.e("YaazhWidget", "Widget refresh failed", t)
             } finally {
@@ -430,14 +442,16 @@ object YaazhWidgetUpdater {
         context: Context,
         state: PlaybackState,
         appearance: AppearancePreferences? = null,
+        isServiceActive: Boolean? = null,
     ) {
         updaterScope.launch {
             runCatching {
                 val appCtx = context.applicationContext
+                val entry = EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
                 val resolvedAppearance = appearance
-                    ?: EntryPointAccessors.fromApplication(appCtx, WidgetEntryPoint::class.java)
-                        .preferencesRepository().appearancePreferences.first()
-                updateAllNow(appCtx, state, resolvedAppearance)
+                    ?: entry.preferencesRepository().appearancePreferences.first()
+                val resolvedServiceActive = isServiceActive ?: entry.playbackController().isServiceActive
+                updateAllNow(appCtx, state, resolvedAppearance, resolvedServiceActive)
             }
         }
     }
@@ -446,6 +460,7 @@ object YaazhWidgetUpdater {
         context: Context,
         state: PlaybackState,
         appearance: AppearancePreferences,
+        isServiceActive: Boolean = false,
     ) = updateMutex.withLock {
         val appCtx = context.applicationContext
         val manager = AppWidgetManager.getInstance(appCtx)
@@ -482,7 +497,15 @@ object YaazhWidgetUpdater {
                     val opts = manager.getAppWidgetOptions(id)
                     val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(200)
                     val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 72).coerceAtLeast(56)
-                    val compactRv = buildCompactRemoteViews(appCtx, state, appearance, thumbCompact, widthDp, heightDp)
+                    val compactRv = buildCompactRemoteViews(
+                        context = appCtx,
+                        state = state,
+                        appearance = appearance,
+                        artBitmap = thumbCompact,
+                        widthDp = widthDp,
+                        heightDp = heightDp,
+                        isServiceActive = isServiceActive,
+                    )
                     runCatching { manager.updateAppWidget(id, compactRv) }
                 }
             }
@@ -491,7 +514,15 @@ object YaazhWidgetUpdater {
                     val opts = manager.getAppWidgetOptions(id)
                     val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(220)
                     val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 164).coerceAtLeast(110)
-                    val largeRv = buildLargeRemoteViews(appCtx, state, appearance, thumbLarge, widthDp, heightDp)
+                    val largeRv = buildLargeRemoteViews(
+                        context = appCtx,
+                        state = state,
+                        appearance = appearance,
+                        artBitmap = thumbLarge,
+                        widthDp = widthDp,
+                        heightDp = heightDp,
+                        isServiceActive = isServiceActive,
+                    )
                     runCatching { manager.updateAppWidget(id, largeRv) }
                 }
             }
@@ -508,6 +539,7 @@ object YaazhWidgetUpdater {
         artBitmap: Bitmap?,
         widthDp: Int = 320,
         heightDp: Int = 72,
+        isServiceActive: Boolean = false,
     ): RemoteViews {
         val density = context.resources.displayMetrics.density.coerceIn(1f, 2f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -571,7 +603,11 @@ object YaazhWidgetUpdater {
         )
         rv.setOnClickPendingIntent(
             R.id.widget_btn_play,
-            broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_TOGGLE_PLAY, 102),
+            if (shouldOpenAppForWidgetPlay(state, isServiceActive)) {
+                launchPlayFromWidgetIntent(context, 102)
+            } else {
+                broadcastIntent(context, YaazhCompactWidgetReceiver::class.java, WidgetActions.ACTION_TOGGLE_PLAY, 102)
+            },
         )
 
         rv.setImageViewBitmap(
@@ -595,6 +631,7 @@ object YaazhWidgetUpdater {
         artBitmap: Bitmap?,
         widthDp: Int = 320,
         heightDp: Int = 164,
+        isServiceActive: Boolean = false,
     ): RemoteViews {
         val density = context.resources.displayMetrics.density.coerceIn(1f, 2f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -697,7 +734,11 @@ object YaazhWidgetUpdater {
         rv.setTextColor(R.id.widget_play_label, style.accentContentArgb)
         rv.setOnClickPendingIntent(
             R.id.widget_btn_play,
-            broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_TOGGLE_PLAY, 202),
+            if (shouldOpenAppForWidgetPlay(state, isServiceActive)) {
+                launchPlayFromWidgetIntent(context, 202)
+            } else {
+                broadcastIntent(context, YaazhLargeWidgetReceiver::class.java, WidgetActions.ACTION_TOGGLE_PLAY, 202)
+            },
         )
 
         rv.setImageViewBitmap(
@@ -726,6 +767,21 @@ object YaazhWidgetUpdater {
         )
     }
 
+    private fun launchPlayFromWidgetIntent(context: Context, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = WidgetActions.ACTION_PLAY_FROM_WIDGET
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun broadcastIntent(
         context: Context,
         receiverClass: Class<*>,
@@ -742,4 +798,14 @@ object YaazhWidgetUpdater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
+}
+
+internal fun shouldOpenAppForWidgetPlay(
+    state: PlaybackState,
+    isServiceActive: Boolean,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Boolean {
+    if (state.isPlaying) return false
+    if (!isServiceActive || state.currentSong == null) return true
+    return sdkInt >= Build.VERSION_CODES.S
 }

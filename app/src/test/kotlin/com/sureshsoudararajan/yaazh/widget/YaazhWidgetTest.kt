@@ -3,6 +3,7 @@ package com.sureshsoudararajan.yaazh.widget
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -16,6 +17,7 @@ import com.sureshsoudararajan.yaazh.core.model.PlaybackState
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.model.WidgetThemeStyle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -109,5 +111,27 @@ class YaazhWidgetTest {
         assertEquals("Yaazh Music", idleView.findViewById<TextView>(R.id.widget_title).text.toString())
         assertEquals(View.GONE, idleView.findViewById<View>(R.id.widget_btn_prev).visibility)
         assertEquals("Play", idleView.findViewById<TextView>(R.id.widget_play_label).text.toString())
+    }
+
+    @Test
+    fun `widget play opens app when stopped or on android 12+ pause and uses broadcast when playing`() {
+        val song = Song(id = 5L, title = "Song", artist = "Artist", album = "Album", durationMs = 100_000L, contentUri = "content://5")
+        val playing = PlaybackState(currentSong = song, isPlaying = true)
+        val paused = PlaybackState(currentSong = song, isPlaying = false)
+        val empty = PlaybackState(currentSong = null, isPlaying = false)
+
+        // Actively playing -> broadcast Pause without opening app
+        assertFalse(shouldOpenAppForWidgetPlay(playing, isServiceActive = true, sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE))
+        assertFalse(shouldOpenAppForWidgetPlay(playing, isServiceActive = false, sdkInt = Build.VERSION_CODES.Q))
+
+        // App/service not running or nothing played before -> always open app
+        assertTrue(shouldOpenAppForWidgetPlay(empty, isServiceActive = false, sdkInt = Build.VERSION_CODES.Q))
+        assertTrue(shouldOpenAppForWidgetPlay(empty, isServiceActive = true, sdkInt = Build.VERSION_CODES.Q))
+        assertTrue(shouldOpenAppForWidgetPlay(paused, isServiceActive = false, sdkInt = Build.VERSION_CODES.Q))
+        assertTrue(shouldOpenAppForWidgetPlay(paused, isServiceActive = false, sdkInt = Build.VERSION_CODES.S))
+
+        // Android 12+ paused in background must launch activity rather than risking background FGS start
+        assertTrue(shouldOpenAppForWidgetPlay(paused, isServiceActive = true, sdkInt = Build.VERSION_CODES.S))
+        assertFalse(shouldOpenAppForWidgetPlay(paused, isServiceActive = true, sdkInt = Build.VERSION_CODES.Q))
     }
 }

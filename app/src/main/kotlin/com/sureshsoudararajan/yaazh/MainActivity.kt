@@ -41,6 +41,7 @@ import com.sureshsoudararajan.yaazh.core.model.ThemeMode
 import com.sureshsoudararajan.yaazh.core.ui.theme.YaazhTheme
 import com.sureshsoudararajan.yaazh.navigation.ShortcutDestination
 import com.sureshsoudararajan.yaazh.navigation.YaazhAppShell
+import com.sureshsoudararajan.yaazh.widget.WidgetActions
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -52,8 +53,11 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val launchFromWidgetPlay = savedInstanceState == null &&
+            intent?.action == WidgetActions.ACTION_PLAY_FROM_WIDGET
+        mainViewModel.initializePlayback(forceAutoPlay = launchFromWidgetPlay)
         if (savedInstanceState == null) {
-            handleIncomingIntent(intent)
+            handleIncomingIntent(intent, handleWidgetPlay = false)
         }
 
         setContent {
@@ -283,11 +287,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleIncomingIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent, handleWidgetPlay = true)
     }
 
-    private fun handleIncomingIntent(intent: Intent?) {
+    private fun handleIncomingIntent(
+        intent: Intent?,
+        handleWidgetPlay: Boolean,
+    ) {
         when (intent?.action) {
+            WidgetActions.ACTION_PLAY_FROM_WIDGET -> {
+                if (handleWidgetPlay) {
+                    mainViewModel.playFromWidget()
+                }
+            }
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return
                 mainViewModel.playExternalUri(uri.toString(), uri.lastPathSegment)

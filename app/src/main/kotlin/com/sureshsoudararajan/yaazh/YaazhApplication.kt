@@ -65,13 +65,19 @@ class YaazhApplication : Application() {
                         old.themeMode == new.themeMode &&
                         old.customAccentArgb == new.customAccentArgb
                 },
-            ) { state, appearance ->
-                state to appearance
+                playbackRepository.isServiceActive.distinctUntilChanged(),
+            ) { state, appearance, serviceActive ->
+                Triple(state, appearance, serviceActive)
             }
                 .debounce(60L)
-                .collect { (state, appearance) ->
+                .collect { (state, appearance, serviceActive) ->
                 runCatching {
-                    YaazhWidgetUpdater.updateAllNow(this@YaazhApplication, state, appearance)
+                    YaazhWidgetUpdater.updateAllNow(
+                        context = this@YaazhApplication,
+                        state = state,
+                        appearance = appearance,
+                        isServiceActive = serviceActive,
+                    )
                 }
             }
         }

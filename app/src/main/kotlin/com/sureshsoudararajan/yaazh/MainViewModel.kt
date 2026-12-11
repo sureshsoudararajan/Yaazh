@@ -21,11 +21,25 @@ class MainViewModel @Inject constructor(
     private val playbackRepository: PlaybackRepository,
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
+    private var startupRestoreTriggered = false
     private var startupScanTriggered = false
 
-    init {
+    fun initializePlayback(forceAutoPlay: Boolean) {
+        if (startupRestoreTriggered) {
+            if (forceAutoPlay) playFromWidget()
+            return
+        }
+        startupRestoreTriggered = true
         viewModelScope.launch {
-            libraryRepository.restoreLastPlayback()
+            libraryRepository.restoreLastPlayback(
+                autoPlayOverride = if (forceAutoPlay) true else null,
+            )
+        }
+    }
+
+    fun playFromWidget() {
+        viewModelScope.launch {
+            libraryRepository.restoreLastPlayback(autoPlayOverride = true)
         }
     }
 

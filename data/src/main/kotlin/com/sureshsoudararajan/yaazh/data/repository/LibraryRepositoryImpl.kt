@@ -20,6 +20,7 @@ import com.sureshsoudararajan.yaazh.core.database.dao.SongStatsDao
 import com.sureshsoudararajan.yaazh.core.database.entity.PlaybackHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import com.sureshsoudararajan.yaazh.core.database.toDomain
+import com.sureshsoudararajan.yaazh.core.datastore.LastPlaybackSession
 import com.sureshsoudararajan.yaazh.core.datastore.YaazhPreferencesDataSource
 import com.sureshsoudararajan.yaazh.core.model.Album
 import com.sureshsoudararajan.yaazh.core.model.Artist
@@ -47,6 +48,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -65,6 +67,8 @@ class LibraryRepositoryImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val _scanProgress = MutableStateFlow(ScanProgress())
     private val historyMutex = Mutex()
+    private val restoreMutex = Mutex()
+    private val pendingAutoPlayOverride = AtomicBoolean(false)
     private var lastHistorySongId: Long = 0L
     private var lastHistoryRowId: Long = 0L
 
@@ -75,9 +79,11 @@ class LibraryRepositoryImpl @Inject constructor(
                     scope.launch { recordPlayback(song.id, listenedMs) }
                 }
             },
-            onPositionSave = { songId, posMs ->
+            onPositionSave = { songId, posMs, queueIds ->
                 if (songId > 0L) {
-                    scope.launch { preferencesDataSource.saveLastPlaybackPosition(songId, posMs) }
+                    scope.launch {
+                        preferencesDataSource.saveLastPlaybackPosition(songId, posMs, queueIds)
+                    }
                 }
             },
             onListeningTime = { songId, deltaMs ->
@@ -254,27 +260,40 @@ class LibraryRepositoryImpl @Inject constructor(
         )
     }
 
-    override suspend fun restoreLastPlayback() = withContext(dispatchers.io) {
-        val prefs = preferencesDataSource.playbackPreferences.first()
-        if (!prefs.rememberLastPosition && !prefs.resumeOnStartup) return@withContext
-        if (playbackController.playbackState.value.queue.isNotEmpty()) return@withContext
-        val (savedSongId, savedPosMs) = preferencesDataSource.getLastPlaybackPosition()
-        if (savedSongId <= 0L) return@withContext
-        val songs = songDao.observeAllByTitleAsc().first().map { it.toDomain() }
-        val startIdx = songs.indexOfFirst { it.id == savedSongId }
-        if (startIdx < 0) return@withContext
-        val clampedPos = if (prefs.rememberLastPosition) {
-            val maxDur = songs[startIdx].durationMs
-            if (maxDur > 0L) savedPosMs.coerceIn(0L, maxDur) else savedPosMs.coerceAtLeast(0L)
-        } else {
-            0L
+    override suspend fun restoreLastPlayback(autoPlayOverride: Boolean?): Boolean = withContext(dispatchers.io) {
+        if (autoPlayOverride == true) {
+            pendingAutoPlayOverride.set(true)
         }
-        playbackController.restoreSessionQueue(
-            songs = songs,
-            startIndex = startIdx,
-            positionMs = clampedPos,
-            autoPlay = prefs.resumeOnStartup,
-        )
+        restoreMutex.withLock {
+            val prefs = preferencesDataSource.playbackPreferences.first()
+            val forcePlay = (autoPlayOverride == true) || pendingAutoPlayOverride.getAndSet(false)
+            val effectiveAutoPlay = forcePlay || (autoPlayOverride ?: prefs.resumeOnStartup)
+            if (!forcePlay && !prefs.rememberLastPosition && !prefs.resumeOnStartup) {
+                return@withLock false
+            }
+            if (playbackController.playbackState.value.queue.isNotEmpty()) {
+                if (effectiveAutoPlay) {
+                    playbackController.play()
+                }
+                return@withLock true
+            }
+            val session = preferencesDataSource.getLastPlaybackSession()
+            val songs = songDao.observeAllByTitleAsc().first().map { it.toDomain() }
+            val (restoredQueue, startIdx) = reconstructRestoredQueue(session, songs) ?: return@withLock false
+            val clampedPos = if (forcePlay || prefs.rememberLastPosition) {
+                val maxDur = restoredQueue[startIdx].durationMs
+                if (maxDur > 0L) session.positionMs.coerceIn(0L, maxDur) else session.positionMs.coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            playbackController.restoreSessionQueue(
+                songs = restoredQueue,
+                startIndex = startIdx,
+                positionMs = clampedPos,
+                autoPlay = effectiveAutoPlay,
+            )
+            true
+        }
     }
 
     override suspend fun scanLibrary(forceRebuild: Boolean) = withContext(dispatchers.io) {
@@ -612,4 +631,26 @@ class LibraryRepositoryImpl @Inject constructor(
     private companion object {
         const val SCAN_BATCH_SIZE = 250
     }
+}
+
+internal fun reconstructRestoredQueue(
+    session: LastPlaybackSession,
+    librarySongs: List<Song>,
+): Pair<List<Song>, Int>? {
+    if (session.songId <= 0L || librarySongs.isEmpty()) return null
+    if (session.queueIds.isNotEmpty()) {
+        val songsById = librarySongs.associateBy { it.id }
+        val restoredQueue = session.queueIds.mapNotNull { songsById[it] }
+        val idxInQueue = restoredQueue.indexOfFirst { it.id == session.songId }
+        if (idxInQueue >= 0) {
+            return restoredQueue to idxInQueue
+        }
+        val targetSong = songsById[session.songId]
+        if (targetSong != null && restoredQueue.isNotEmpty()) {
+            return (listOf(targetSong) + restoredQueue) to 0
+        }
+    }
+    val fallbackIdx = librarySongs.indexOfFirst { it.id == session.songId }
+    if (fallbackIdx < 0) return null
+    return librarySongs to fallbackIdx
 }
