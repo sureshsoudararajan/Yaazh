@@ -1,6 +1,6 @@
 Yaazh v1.0.0 Initial Release:
-- Multi-module Material 3 music player with Media3 ExoPlayer + native LGPL FFmpeg (-O3/NEON)
-- 10+ vinyl/artwork styles, 5+ progress bar styles, equalizer presets, and DSP audio effects
-- Accurate LRC synced lyrics pipeline with embedded watermark filtering and 3-pass LRCLIB auto-fallback
-- Native Compact & Large home-screen widgets with themes, radius, and 1-100% transparency
-- Home search shortcut, Fetch Lyrics library batch action, Nearby Devices Bluetooth support, and R8/ART baseline profile optimization
+- Multi-module Material 3 player with Media3 + native LGPL FFmpeg (-O3/NEON)
+- 10+ artwork & 5+ progress styles, equalizer presets, and DSP effects
+- Synced LRC lyrics with watermark filtering and 3-pass LRCLIB fallback
+- Compact & Large home widgets with themes, radius, and 1-100% alpha
+- Home search shortcut, batch Fetch Lyrics, Bluetooth Nearby Devices, and R8/ART profile optimization
