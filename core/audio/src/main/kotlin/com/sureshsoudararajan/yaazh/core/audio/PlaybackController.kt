@@ -303,7 +303,6 @@ class PlaybackController @Inject constructor(
                 snapshot.subList(start, end).map { it.toMediaItem() }
             }
             if (queueSongs.isNotEmpty() || playSongsJob != null) return@launch
-            val canStart = if (autoPlay) ensureServiceStarted() else true
             val p = getOrCreatePlayer()
             queueSongs = snapshot.toMutableList()
             windowStartIndex = start
@@ -317,6 +316,7 @@ class PlaybackController @Inject constructor(
             } finally {
                 restoringSession = false
             }
+            val canStart = if (autoPlay) ensureServiceStarted() else true
             if (autoPlay && canStart) {
                 fadeInAndPlay(p)
             }
@@ -332,12 +332,12 @@ class PlaybackController @Inject constructor(
         unshuffledQueue = null
         logicalShuffleEnabled = false
         playSongsJob = scope.launch {
-            ensureServiceStarted()
             val start = (safeIndex - WINDOW_RADIUS).coerceAtLeast(0)
             val end = (safeIndex + WINDOW_RADIUS + 1).coerceAtMost(snapshot.size)
             val mediaItems = withContext(dispatchers.default) {
                 snapshot.subList(start, end).map { it.toMediaItem() }
             }
+            if (!ensureServiceStarted()) return@launch
             val p = getOrCreatePlayer()
             queueSongs = snapshot.toMutableList()
             windowStartIndex = start
@@ -911,14 +911,20 @@ class PlaybackController @Inject constructor(
     }
 
     fun onServiceDestroyed() {
-        player?.let { persistSession(it, includeQueue = true) }
+        flushSessionNow()
         serviceStarted = false
         _serviceActive.value = false
     }
 
+    fun flushSessionNow() {
+        player?.let { persistSession(it, includeQueue = true) }
+    }
+
     private fun ensureServiceStarted(): Boolean {
         if (serviceStarted) return true
-        val intent = Intent(context, YaazhMediaSessionService::class.java)
+        val intent = Intent(context, YaazhMediaSessionService::class.java).apply {
+            action = YaazhMediaSessionService.ACTION_START_FOREGROUND_PLAYBACK
+        }
         val started = try {
             ContextCompat.startForegroundService(context, intent)
             true

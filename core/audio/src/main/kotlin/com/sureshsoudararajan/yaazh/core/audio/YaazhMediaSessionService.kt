@@ -1,10 +1,17 @@
 package com.sureshsoudararajan.yaazh.core.audio
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
@@ -46,7 +53,9 @@ class YaazhMediaSessionService : MediaLibraryService() {
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
 
         val player = playbackController.getOrCreatePlayer()
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
         val sessionActivityPendingIntent = launchIntent?.let {
             PendingIntent.getActivity(
                 this,
@@ -66,13 +75,89 @@ class YaazhMediaSessionService : MediaLibraryService() {
         triggerNotificationUpdate()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        val player = mediaLibrarySession?.player
+        val needsEarlyForeground = intent?.action == ACTION_START_FOREGROUND_PLAYBACK ||
+            (player != null && player.playWhenReady && player.mediaItemCount > 0)
+        if (needsEarlyForeground && !isPlaybackOngoing) {
+            promoteInitialForegroundNotification(player)
+            triggerNotificationUpdate()
+        }
+        return result
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaLibrarySession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
-            stopSelf()
+        val shouldStop = shouldStopServiceOnTaskRemoved(
+            hasPlayer = player != null,
+            isPlaying = player?.isPlaying == true,
+            playWhenReady = player?.playWhenReady == true,
+            mediaItemCount = player?.mediaItemCount ?: 0,
+            playbackState = player?.playbackState ?: Player.STATE_IDLE,
+        )
+        playbackController.flushSessionNow()
+        if (shouldStop) {
+            pauseAllPlayersAndStopSelf()
+        } else {
+            triggerNotificationUpdate()
+        }
+    }
+
+    private fun promoteInitialForegroundNotification(player: Player?) {
+        ensurePlaybackChannel()
+        val song = playbackController.playbackState.value.currentSong
+        val title = song?.title?.ifBlank { null }
+            ?: player?.currentMediaItem?.mediaMetadata?.title?.toString()?.ifBlank { null }
+            ?: "Yaazh Music"
+        val subtitle = song?.artist?.ifBlank { null }
+            ?: player?.currentMediaItem?.mediaMetadata?.artist?.toString()?.ifBlank { null }
+            ?: "Playing in background"
+        val contentIntent = packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
+            launch.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            PendingIntent.getActivity(
+                this,
+                0,
+                launch,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_music_notification)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+            .setOngoing(true)
+            .apply {
+                if (contentIntent != null) setContentIntent(contentIntent)
+            }
+            .build()
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+        runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+        }
+    }
+
+    private fun ensurePlaybackChannel() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.yaazh_playback_channel),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
         }
     }
 
@@ -121,7 +206,23 @@ class YaazhMediaSessionService : MediaLibraryService() {
     }
 
     companion object {
+        internal const val ACTION_START_FOREGROUND_PLAYBACK =
+            "com.sureshsoudararajan.yaazh.core.audio.ACTION_START_FOREGROUND_PLAYBACK"
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "yaazh_playback_channel"
     }
+}
+
+internal fun shouldStopServiceOnTaskRemoved(
+    hasPlayer: Boolean,
+    isPlaying: Boolean,
+    playWhenReady: Boolean,
+    mediaItemCount: Int,
+    playbackState: Int,
+): Boolean {
+    if (!hasPlayer || mediaItemCount <= 0) return true
+    if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+        return true
+    }
+    return !(isPlaying || playWhenReady)
 }
