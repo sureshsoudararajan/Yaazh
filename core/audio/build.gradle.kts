@@ -22,7 +22,23 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O3")
+                if (project.findProperty("yaazhRequireFfmpeg")?.toString()?.toBoolean() == true) {
+                    arguments += "-DYAAZH_REQUIRE_FFMPEG=ON"
+                }
             }
+        }
+    }
+
+    buildTypes {
+        release {
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DYAAZH_REQUIRE_FFMPEG=ON"
+                }
+            }
+        }
+        create("releaseLike") {
+            initWith(getByName("release"))
         }
     }
 

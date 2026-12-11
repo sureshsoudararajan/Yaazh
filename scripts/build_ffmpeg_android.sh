@@ -5,10 +5,11 @@ set -euo pipefail
 # Usage: ./scripts/build_ffmpeg_android.sh [ffmpeg_version]
 
 FFMPEG_VERSION="${1:-7.1.1}"
+DEFAULT_FFMPEG_7_1_1_SHA256="733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 THIRD_PARTY_DIR="${ROOT_DIR}/third_party/ffmpeg"
-SRC_DIR="${THIRD_PARTY_DIR}/src/ffmpeg-${FFMPEG_VERSION}"
+SRC_DIR="${FFMPEG_SRC_DIR:-${THIRD_PARTY_DIR}/src/ffmpeg-${FFMPEG_VERSION}}"
 OUT_DIR="${ROOT_DIR}/core/audio/src/main/ffmpeg"
 
 ANDROID_SDK="${ANDROID_HOME:-/home/ubuntu/android-sdk}"
@@ -22,12 +23,48 @@ if [ ! -x "${MAKE_BIN}" ]; then
     MAKE_BIN="$(command -v make)"
 fi
 
+verify_sha256() {
+    local FILE_PATH="$1"
+    local EXPECTED_HASH="$2"
+    local ACTUAL_HASH=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_HASH="$(sha256sum "${FILE_PATH}" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+        ACTUAL_HASH="$(shasum -a 256 "${FILE_PATH}" | awk '{print $1}')"
+    else
+        echo "ERROR: Neither sha256sum nor shasum is installed to verify ${FILE_PATH}." >&2
+        exit 1
+    fi
+    if [ "${ACTUAL_HASH}" != "${EXPECTED_HASH}" ]; then
+        echo "ERROR: SHA-256 mismatch for ${FILE_PATH}: expected ${EXPECTED_HASH}, got ${ACTUAL_HASH}" >&2
+        rm -f "${FILE_PATH}"
+        exit 1
+    fi
+}
+
 mkdir -p "${THIRD_PARTY_DIR}/src" "${OUT_DIR}"
 
-if [ ! -d "${SRC_DIR}" ]; then
+if [ -n "${FFMPEG_SRC_DIR:-}" ]; then
+    if [ ! -x "${SRC_DIR}/configure" ]; then
+        echo "ERROR: FFMPEG_SRC_DIR='${FFMPEG_SRC_DIR}' does not contain configure." >&2
+        exit 1
+    fi
+    echo "Using pre-provided FFmpeg source at ${SRC_DIR}"
+elif [ ! -d "${SRC_DIR}" ]; then
+    EXPECTED_SHA256="${FFMPEG_SHA256:-}"
+    if [ -z "${EXPECTED_SHA256}" ] && [ "${FFMPEG_VERSION}" = "7.1.1" ]; then
+        EXPECTED_SHA256="${DEFAULT_FFMPEG_7_1_1_SHA256}"
+    fi
+    if [ -z "${EXPECTED_SHA256}" ]; then
+        echo "ERROR: FFMPEG_SHA256 must be set when downloading non-default FFmpeg ${FFMPEG_VERSION} (or set FFMPEG_SRC_DIR)." >&2
+        exit 1
+    fi
     TARBALL="${THIRD_PARTY_DIR}/src/ffmpeg-${FFMPEG_VERSION}.tar.xz"
-    echo "Downloading FFmpeg ${FFMPEG_VERSION}..."
-    curl -fsSL "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -o "${TARBALL}"
+    if [ ! -f "${TARBALL}" ]; then
+        echo "Downloading FFmpeg ${FFMPEG_VERSION}..."
+        curl -fsSL "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -o "${TARBALL}"
+    fi
+    verify_sha256 "${TARBALL}" "${EXPECTED_SHA256}"
     tar -xf "${TARBALL}" -C "${THIRD_PARTY_DIR}/src"
 fi
 
