@@ -538,13 +538,22 @@ class PlaybackController @Inject constructor(
                 val curLogical = logicalIndex(p)
                 val bounds = currentSkipBounds(p)
                 if (!bounds.canSkipNext) return@launch
-                if (curLogical >= 0 && curLogical == queueSongs.lastIndex && p.repeatMode == Player.REPEAT_MODE_ALL) {
-                    jumpToLogicalIndex(p, 0, startPlayback = true)
-                } else if (p.hasNextMediaItem()) {
-                    p.seekToNextMediaItem()
-                    if (!p.isPlaying) fadeInAndPlay(p)
-                } else if (curLogical in 0 until queueSongs.lastIndex) {
-                    jumpToLogicalIndex(p, curLogical + 1, startPlayback = true)
+                when (
+                    val step = chooseNextStep(
+                        queueSize = queueSongs.size,
+                        logicalIndex = curLogical,
+                        windowEndExclusive = windowEndExclusive,
+                        repeatMode = toDomainRepeatMode(p.repeatMode),
+                        isWindowed = isWindowedQueue(),
+                        hasNextInTimeline = p.hasNextMediaItem(),
+                    )
+                ) {
+                    SkipStep.PlayerTimeline -> {
+                        p.seekToNextMediaItem()
+                        if (!p.isPlaying) fadeInAndPlay(p)
+                    }
+                    is SkipStep.JumpLogical -> jumpToLogicalIndex(p, step.targetIndex, startPlayback = true)
+                    SkipStep.None -> Unit
                 }
             }
         }
@@ -563,13 +572,24 @@ class PlaybackController @Inject constructor(
                     }
                     p.seekTo(0L)
                     if (!p.isPlaying) fadeInAndPlay(p)
-                } else if (curLogical == 0 && p.repeatMode == Player.REPEAT_MODE_ALL) {
-                    jumpToLogicalIndex(p, queueSongs.lastIndex, startPlayback = true)
-                } else if (p.hasPreviousMediaItem()) {
-                    p.seekToPreviousMediaItem()
-                    if (!p.isPlaying) fadeInAndPlay(p)
-                } else if (curLogical > 0) {
-                    jumpToLogicalIndex(p, curLogical - 1, startPlayback = true)
+                } else {
+                    when (
+                        val step = choosePreviousStep(
+                            queueSize = queueSongs.size,
+                            logicalIndex = curLogical,
+                            windowStartIndex = windowStartIndex,
+                            repeatMode = toDomainRepeatMode(p.repeatMode),
+                            isWindowed = isWindowedQueue(),
+                            hasPreviousInTimeline = p.hasPreviousMediaItem(),
+                        )
+                    ) {
+                        SkipStep.PlayerTimeline -> {
+                            p.seekToPreviousMediaItem()
+                            if (!p.isPlaying) fadeInAndPlay(p)
+                        }
+                        is SkipStep.JumpLogical -> jumpToLogicalIndex(p, step.targetIndex, startPlayback = true)
+                        SkipStep.None -> Unit
+                    }
                 }
             }
         }
@@ -1141,14 +1161,18 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    private fun isWindowedQueue(): Boolean = queueSongs.size > MAX_UNWINDOWED_QUEUE_SIZE
+
+    private fun toDomainRepeatMode(playerRepeatMode: Int): RepeatMode = when (playerRepeatMode) {
+        Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+        else -> RepeatMode.OFF
+    }
+
     private fun currentSkipBounds(p: ExoPlayer): SkipBounds {
         val idx = logicalIndex(p)
-        val repeat = when (p.repeatMode) {
-            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-            else -> RepeatMode.OFF
-        }
-        val isWindowed = queueSongs.size > MAX_UNWINDOWED_QUEUE_SIZE
+        val repeat = toDomainRepeatMode(p.repeatMode)
+        val isWindowed = isWindowedQueue()
         val effectiveShuffle = if (isWindowed) logicalShuffleEnabled else p.shuffleModeEnabled
         val timeline = p.currentTimeline
         val localIdx = p.currentMediaItemIndex
@@ -1179,7 +1203,7 @@ class PlaybackController @Inject constructor(
         } else {
             "Media3 ExoPlayer"
         }
-        val effectiveShuffle = if (queueSongs.size > MAX_UNWINDOWED_QUEUE_SIZE) {
+        val effectiveShuffle = if (isWindowedQueue()) {
             logicalShuffleEnabled
         } else {
             p.shuffleModeEnabled
@@ -1194,11 +1218,7 @@ class PlaybackController @Inject constructor(
                 positionMs = explicitPositionMs ?: p.currentPosition.coerceAtLeast(0L),
                 durationMs = dur,
                 shuffleEnabled = effectiveShuffle,
-                repeatMode = when (p.repeatMode) {
-                    Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-                    Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-                    else -> RepeatMode.OFF
-                },
+                repeatMode = toDomainRepeatMode(p.repeatMode),
                 canSkipPrevious = skipBounds.canSkipPrevious,
                 canSkipNext = skipBounds.canSkipNext,
                 playbackSpeed = p.playbackParameters.speed,
@@ -1428,4 +1448,50 @@ internal fun canAutoResumeOnHeadsetPlug(
 ): Boolean {
     if (!queueNotEmpty || isPlaying || !shouldResumeOnPlug(behavior)) return false
     return ensureService()
+}
+
+internal sealed interface SkipStep {
+    data object PlayerTimeline : SkipStep
+    data class JumpLogical(val targetIndex: Int) : SkipStep
+    data object None : SkipStep
+}
+
+internal fun chooseNextStep(
+    queueSize: Int,
+    logicalIndex: Int,
+    windowEndExclusive: Int,
+    repeatMode: RepeatMode,
+    isWindowed: Boolean,
+    hasNextInTimeline: Boolean,
+): SkipStep {
+    if (queueSize <= 0 || logicalIndex !in 0 until queueSize) return SkipStep.None
+    if (!isWindowed) {
+        return if (hasNextInTimeline) SkipStep.PlayerTimeline else SkipStep.None
+    }
+    return when {
+        logicalIndex == queueSize - 1 && repeatMode == RepeatMode.ALL -> SkipStep.JumpLogical(0)
+        logicalIndex + 1 < windowEndExclusive -> SkipStep.PlayerTimeline
+        logicalIndex < queueSize - 1 -> SkipStep.JumpLogical(logicalIndex + 1)
+        else -> SkipStep.None
+    }
+}
+
+internal fun choosePreviousStep(
+    queueSize: Int,
+    logicalIndex: Int,
+    windowStartIndex: Int,
+    repeatMode: RepeatMode,
+    isWindowed: Boolean,
+    hasPreviousInTimeline: Boolean,
+): SkipStep {
+    if (queueSize <= 0 || logicalIndex !in 0 until queueSize) return SkipStep.None
+    if (!isWindowed) {
+        return if (hasPreviousInTimeline) SkipStep.PlayerTimeline else SkipStep.None
+    }
+    return when {
+        logicalIndex == 0 && repeatMode == RepeatMode.ALL -> SkipStep.JumpLogical(queueSize - 1)
+        logicalIndex > windowStartIndex && logicalIndex > 0 -> SkipStep.PlayerTimeline
+        logicalIndex > 0 -> SkipStep.JumpLogical(logicalIndex - 1)
+        else -> SkipStep.None
+    }
 }

@@ -186,4 +186,56 @@ class SkipBoundsAndCommandsTest {
         assertTrue(restored.contains(Player.COMMAND_SEEK_TO_NEXT))
         assertTrue(restored.contains(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
     }
+
+    @Test
+    fun `repeat all on unwindowed queue delegates to player timeline to preserve shuffle order`() {
+        assertEquals(
+            SkipStep.PlayerTimeline,
+            chooseNextStep(
+                queueSize = 10,
+                logicalIndex = 9,
+                windowEndExclusive = 10,
+                repeatMode = RepeatMode.ALL,
+                isWindowed = false,
+                hasNextInTimeline = true,
+            ),
+        )
+        assertEquals(
+            SkipStep.PlayerTimeline,
+            choosePreviousStep(
+                queueSize = 10,
+                logicalIndex = 0,
+                windowStartIndex = 0,
+                repeatMode = RepeatMode.ALL,
+                isWindowed = false,
+                hasPreviousInTimeline = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `repeat all on windowed queue steps across window edges and wraps full queue`() {
+        assertEquals(
+            SkipStep.JumpLogical(59),
+            choosePreviousStep(
+                queueSize = 250,
+                logicalIndex = 60,
+                windowStartIndex = 60,
+                repeatMode = RepeatMode.ALL,
+                isWindowed = true,
+                hasPreviousInTimeline = true,
+            ),
+        )
+        assertEquals(
+            SkipStep.JumpLogical(0),
+            chooseNextStep(
+                queueSize = 250,
+                logicalIndex = 249,
+                windowEndExclusive = 250,
+                repeatMode = RepeatMode.ALL,
+                isWindowed = true,
+                hasNextInTimeline = true,
+            ),
+        )
+    }
 }
