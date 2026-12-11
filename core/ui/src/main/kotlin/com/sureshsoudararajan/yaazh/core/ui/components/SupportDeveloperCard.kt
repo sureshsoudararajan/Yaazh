@@ -26,8 +26,6 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,11 +71,16 @@ fun YaazhDivider(modifier: Modifier = Modifier) {
 fun SupportDeveloperCard(
     onStatusMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    expanded: Boolean = true,
+    onToggleExpanded: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val upiId = ProjectMetadata.DEVELOPER_UPI_ID.trim()
     val copiedMsg = "UPI ID copied to clipboard"
-    var showEnlargedQr by remember { mutableStateOf(false) }
+    var showEnlargedQr by rememberSaveable { mutableStateOf(false) }
+    var internalExpanded by rememberSaveable { mutableStateOf(expanded) }
+    val isExpanded = if (onToggleExpanded != null) expanded else internalExpanded
+    val handleToggle = onToggleExpanded ?: { internalExpanded = !internalExpanded }
 
     val qrMatrix = remember(upiId) {
         if (upiId.isBlank()) {
@@ -138,29 +142,15 @@ fun SupportDeveloperCard(
         )
     }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = modifier.fillMaxWidth(),
+    YaazhCollapsibleSectionCard(
+        title = "Support the Developer",
+        expanded = isExpanded,
+        onToggleExpanded = handleToggle,
+        icon = Icons.Rounded.VolunteerActivism,
+        contentSpacing = 12.dp,
+        modifier = modifier,
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(16.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.VolunteerActivism,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Support the Developer",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            Text(
+        Text(
                 text = "Yaazh is 100% free, offline-first for local playback, and ad-free with zero telemetry. You can support ongoing open-source development via GitHub Sponsors or UPI.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -271,7 +261,6 @@ fun SupportDeveloperCard(
                     )
                 }
             }
-        }
     }
 }
 

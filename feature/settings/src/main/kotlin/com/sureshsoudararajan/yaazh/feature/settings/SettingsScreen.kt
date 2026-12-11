@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import com.sureshsoudararajan.yaazh.core.model.AudioFocusBehavior
 import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
 import com.sureshsoudararajan.yaazh.core.ui.ProjectMetadata
 import com.sureshsoudararajan.yaazh.core.ui.components.SupportDeveloperCard
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
 import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorActive
 import kotlinx.coroutines.launch
@@ -81,9 +83,24 @@ fun SettingsRoute(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var showResetDialog by remember { mutableStateOf(false) }
-    var showDecoderDialog by remember { mutableStateOf(false) }
-    var showStatsDialog by remember { mutableStateOf(false) }
+    var showResetDialog by rememberSaveable { mutableStateOf(false) }
+    var showDecoderDialog by rememberSaveable { mutableStateOf(false) }
+    var showStatsDialog by rememberSaveable { mutableStateOf(false) }
+    var playbackExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.PLAYBACK_ENGINE))
+    }
+    var lyricsExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.LYRICS_LRCLIB))
+    }
+    var libraryExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.LIBRARY_STORAGE))
+    }
+    var supportExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.SUPPORT_DEVELOPER))
+    }
+    var diagnosticsExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.DIAGNOSTICS_RESET_ABOUT))
+    }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize()
@@ -174,25 +191,12 @@ fun SettingsRoute(
 
             // 3. Playback & Audio Engine Card
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Playback & Audio Engine",
+                    expanded = playbackExpanded,
+                    onToggleExpanded = { playbackExpanded = !playbackExpanded },
+                    icon = Icons.Rounded.PlayCircle,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PlayCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Playback & Audio Engine",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
                         Text("Decoder Engine", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -255,30 +259,17 @@ fun SettingsRoute(
                                 )
                             }
                         }
-                    }
                 }
             }
 
             // 3b. Lyrics Card (LRCLIB online toggle, prefer synced, cache clear, batch job)
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Lyrics & LRCLIB",
+                    expanded = lyricsExpanded,
+                    onToggleExpanded = { lyricsExpanded = !lyricsExpanded },
+                    icon = Icons.Rounded.Lyrics,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Lyrics & LRCLIB",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
                         SettingSwitchRow(
                             title = "Fetch Lyrics Online (LRCLIB)",
                             checked = state.playback.fetchLyricsOnline,
@@ -339,30 +330,17 @@ fun SettingsRoute(
                                 }
                             }
                         }
-                    }
                 }
             }
 
             // 4. Library, Storage & Cache Management Card
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Library & Storage",
+                    expanded = libraryExpanded,
+                    onToggleExpanded = { libraryExpanded = !libraryExpanded },
+                    icon = Icons.Rounded.LibraryMusic,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Library & Storage",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
                         SettingSwitchRow(
                             title = "Auto-scan Library on Startup",
                             checked = state.playback.autoScanOnStartup,
@@ -410,13 +388,14 @@ fun SettingsRoute(
                                 Text("Clear Cache")
                             }
                         }
-                    }
                 }
             }
 
             // 5. Support the Developer (UPI QR + GitHub Sponsors, matching Nizhal)
             item {
                 SupportDeveloperCard(
+                    expanded = supportExpanded,
+                    onToggleExpanded = { supportExpanded = !supportExpanded },
                     onStatusMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },
@@ -425,12 +404,14 @@ fun SettingsRoute(
 
             // 6. Diagnostics, Reset & About Card (matching Nizhal)
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Diagnostics, Reset & About",
+                    expanded = diagnosticsExpanded,
+                    onToggleExpanded = { diagnosticsExpanded = !diagnosticsExpanded },
+                    icon = Icons.Rounded.Tune,
+                    contentSpacing = 0.dp,
+                    contentPadding = PaddingValues(bottom = 8.dp),
                 ) {
-                    Column {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -494,7 +475,6 @@ fun SettingsRoute(
                             }
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
                         }
-                    }
                 }
             }
         }
