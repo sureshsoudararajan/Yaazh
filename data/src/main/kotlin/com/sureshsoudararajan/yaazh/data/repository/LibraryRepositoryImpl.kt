@@ -34,6 +34,7 @@ import com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner
 import com.sureshsoudararajan.yaazh.domain.repository.DeleteSongsResult
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +71,7 @@ class LibraryRepositoryImpl @Inject constructor(
     private val _scanProgress = MutableStateFlow(ScanProgress())
     private val restoreMutex = Mutex()
     private val pendingAutoPlayOverride = AtomicBoolean(false)
+    private val scanningFlag = AtomicBoolean(false)
     private val historyEvents = Channel<PlaybackHistoryEvent>(Channel.UNLIMITED)
     private val historyTracker = PlaybackHistorySessionTracker(
         songExists = { id -> songDao.getById(id) != null },
@@ -341,100 +343,104 @@ class LibraryRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun scanLibrary(forceRebuild: Boolean) = withContext(dispatchers.io) {
-        if (_scanProgress.value.isScanning) return@withContext
-        _scanProgress.value = ScanProgress(isScanning = true)
-
-        runCatching {
-            val excluded = preferencesDataSource.excludedFolders.first()
-            val safUris = preferencesDataSource.safTreeUris.first()
-            // Always snapshot existing rows so even forceRebuild updates in-place instead of
-            // clearing the table and cascading-deleting playlists, lyrics, stats, and history.
-            val existingByUri = songDao.getAllSnapshot().associateBy { it.contentUri }
-
-            val mediaCandidates = scanner.queryMediaStoreCandidates(excluded)
-            val safCandidates = scanner.querySafCandidates(safUris, excluded)
-            val combined = (mediaCandidates + safCandidates).distinctBy { it.contentUri }
-
-            val total = combined.size
-            val pendingInserts = mutableListOf<SongEntity>()
-            val pendingUpdates = mutableListOf<SongEntity>()
-
-            combined.forEachIndexed { idx, candidate ->
-                val existing = existingByUri[candidate.contentUri]
-                val unchanged = existing != null &&
-                    !forceRebuild &&
-                    existing.dateModifiedSec == candidate.dateModifiedSec &&
-                    existing.fileSizeBytes == candidate.fileSizeBytes
-
-                if (!unchanged) {
-                    val enriched = scanner.enrichCandidate(candidate, existing)
-                    if (existing != null) {
-                        pendingUpdates += enriched
-                    } else {
-                        pendingInserts += enriched
-                    }
-                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
-                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                        pendingInserts.clear()
-                        pendingUpdates.clear()
-                    }
-                } else if (existing != null &&
-                    existing.artworkUri?.startsWith("content://media/external/audio/albumart/") == true &&
-                    existing.artworkUri != candidate.artworkUri
-                ) {
-                    // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
-                    pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
-                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
-                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                        pendingInserts.clear()
-                        pendingUpdates.clear()
-                    }
-                }
-
-                if (idx % 10 == 0 || idx == total - 1) {
-                    _scanProgress.value = _scanProgress.value.copy(
-                        scannedCount = idx + 1,
-                        totalCount = total,
-                        currentFile = candidate.displayName,
+    override suspend fun scanLibrary(forceRebuild: Boolean) {
+        withContext(dispatchers.io) {
+            executeSingleFlightScan(
+                lock = scanningFlag,
+                onStart = { _scanProgress.value = ScanProgress(isScanning = true) },
+                onCancelled = { _scanProgress.value = ScanProgress(isScanning = false) },
+                onError = { err ->
+                    _scanProgress.value = ScanProgress(
+                        isScanning = false,
+                        errorMessage = err.localizedMessage ?: "Library scan failed",
                     )
+                },
+            ) {
+                val excluded = preferencesDataSource.excludedFolders.first()
+                val safUris = preferencesDataSource.safTreeUris.first()
+                // Always snapshot existing rows so even forceRebuild updates in-place instead of
+                // clearing the table and cascading-deleting playlists, lyrics, stats, and history.
+                val existingByUri = songDao.getAllSnapshot().associateBy { it.contentUri }
+
+                val mediaCandidates = scanner.queryMediaStoreCandidates(excluded)
+                val safCandidates = scanner.querySafCandidates(safUris, excluded)
+                val combined = (mediaCandidates + safCandidates).distinctBy { it.contentUri }
+
+                val total = combined.size
+                val pendingInserts = mutableListOf<SongEntity>()
+                val pendingUpdates = mutableListOf<SongEntity>()
+
+                combined.forEachIndexed { idx, candidate ->
+                    val existing = existingByUri[candidate.contentUri]
+                    val unchanged = existing != null &&
+                        !forceRebuild &&
+                        existing.dateModifiedSec == candidate.dateModifiedSec &&
+                        existing.fileSizeBytes == candidate.fileSizeBytes
+
+                    if (!unchanged) {
+                        val enriched = scanner.enrichCandidate(candidate, existing)
+                        if (existing != null) {
+                            pendingUpdates += enriched
+                        } else {
+                            pendingInserts += enriched
+                        }
+                        if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
+                            songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                            pendingInserts.clear()
+                            pendingUpdates.clear()
+                        }
+                    } else if (existing != null &&
+                        existing.artworkUri?.startsWith("content://media/external/audio/albumart/") == true &&
+                        existing.artworkUri != candidate.artworkUri
+                    ) {
+                        // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
+                        pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
+                        if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
+                            songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                            pendingInserts.clear()
+                            pendingUpdates.clear()
+                        }
+                    }
+
+                    if (idx % 10 == 0 || idx == total - 1) {
+                        _scanProgress.value = _scanProgress.value.copy(
+                            scannedCount = idx + 1,
+                            totalCount = total,
+                            currentFile = candidate.displayName,
+                        )
+                    }
                 }
-            }
 
-            if (pendingInserts.isNotEmpty() || pendingUpdates.isNotEmpty()) {
-                songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                pendingInserts.clear()
-                pendingUpdates.clear()
-            }
+                if (pendingInserts.isNotEmpty() || pendingUpdates.isNotEmpty()) {
+                    songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                    pendingInserts.clear()
+                    pendingUpdates.clear()
+                }
 
-            val removed = if (combined.isEmpty()) {
-                // Guard against wiping the library when MediaStore/SAF returns empty
-                // (e.g., revoked audio permission or temporarily unmounted storage).
-                0
-            } else {
-                val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
-                val missingIds = existingByUri.values
-                    .filter { it.contentUri !in validSet }
-                    .map { it.id }
-                if (missingIds.isNotEmpty()) {
-                    missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
-                } else {
+                val removed = if (combined.isEmpty()) {
+                    // Guard against wiping the library when MediaStore/SAF returns empty
+                    // (e.g., revoked audio permission or temporarily unmounted storage).
                     0
+                } else {
+                    val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
+                    val missingIds = existingByUri.values
+                        .filter { it.contentUri !in validSet }
+                        .map { it.id }
+                    if (missingIds.isNotEmpty()) {
+                        missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+                    } else {
+                        0
+                    }
                 }
+                val duplicates = findDuplicates().size
+                _scanProgress.value = ScanProgress(
+                    isScanning = false,
+                    scannedCount = total,
+                    totalCount = total,
+                    duplicatesFound = duplicates,
+                    missingRemoved = removed,
+                )
             }
-            val duplicates = findDuplicates().size
-            _scanProgress.value = ScanProgress(
-                isScanning = false,
-                scannedCount = total,
-                totalCount = total,
-                duplicatesFound = duplicates,
-                missingRemoved = removed,
-            )
-        }.onFailure { err ->
-            _scanProgress.value = ScanProgress(
-                isScanning = false,
-                errorMessage = err.localizedMessage ?: "Library scan failed",
-            )
         }
     }
 
@@ -699,6 +705,28 @@ internal class PlaybackHistorySessionTracker(
             lastHistoryRowId = rowId
         }
     }
+}
+
+internal suspend inline fun executeSingleFlightScan(
+    lock: AtomicBoolean,
+    onStart: () -> Unit,
+    onCancelled: () -> Unit,
+    onError: (Throwable) -> Unit,
+    block: () -> Unit,
+): Boolean {
+    if (!lock.compareAndSet(false, true)) return false
+    try {
+        onStart()
+        block()
+    } catch (ce: CancellationException) {
+        onCancelled()
+        throw ce
+    } catch (t: Throwable) {
+        onError(t)
+    } finally {
+        lock.set(false)
+    }
+    return true
 }
 
 internal fun reconstructRestoredQueue(
