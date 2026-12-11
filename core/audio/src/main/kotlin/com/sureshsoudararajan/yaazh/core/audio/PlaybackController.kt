@@ -1109,19 +1109,17 @@ class PlaybackController @Inject constructor(
 
                 _playbackState.update { it.copy(positionMs = pos, durationMs = dur) }
 
-                val crossfadeMs = playbackPreferences.crossfadeDurationSec * 1000L
-                if (crossfadeMs > 0L && dur > crossfadeMs && p.hasNextMediaItem()) {
-                    val remaining = dur - pos
-                    if (remaining in 1..crossfadeMs) {
-                        yaazhAudioProcessor.fadeMultiplier = (remaining.toFloat() / crossfadeMs).coerceIn(0.08f, 1f)
-                        crossfadeTriggeredForIndex = idx
-                    } else {
-                        crossfadeTriggeredForIndex = -1
-                        if (fadeJob?.isActive != true) {
-                            yaazhAudioProcessor.fadeMultiplier = 1f
-                        }
-                    }
-                } else if (crossfadeTriggeredForIndex != -1) {
+                val crossfadeGain = computeCrossfadeMultiplier(
+                    crossfadeMs = playbackPreferences.crossfadeDurationSec * 1000L,
+                    durationMs = dur,
+                    positionMs = pos,
+                    repeatMode = p.repeatMode,
+                    hasNextMediaItem = p.hasNextMediaItem(),
+                )
+                if (crossfadeGain != null) {
+                    yaazhAudioProcessor.fadeMultiplier = crossfadeGain
+                    crossfadeTriggeredForIndex = idx
+                } else {
                     crossfadeTriggeredForIndex = -1
                     if (fadeJob?.isActive != true) {
                         yaazhAudioProcessor.fadeMultiplier = 1f
@@ -1668,4 +1666,21 @@ internal inline fun applyEmptyQueueTransition(
     clearPersistedSession()
     syncState()
     return true
+}
+
+internal fun computeCrossfadeMultiplier(
+    crossfadeMs: Long,
+    durationMs: Long,
+    positionMs: Long,
+    repeatMode: Int,
+    hasNextMediaItem: Boolean,
+): Float? {
+    if (crossfadeMs <= 0L || durationMs <= crossfadeMs) return null
+    if (repeatMode == Player.REPEAT_MODE_ONE || !hasNextMediaItem) return null
+    val remaining = durationMs - positionMs
+    return if (remaining in 1..crossfadeMs) {
+        (remaining.toFloat() / crossfadeMs).coerceIn(0.08f, 1f)
+    } else {
+        null
+    }
 }
