@@ -74,7 +74,13 @@ class LibraryRepositoryImpl @Inject constructor(
     private val restoreMutex = Mutex()
     private val pendingAutoPlayOverride = AtomicBoolean(false)
     private val scanningFlag = AtomicBoolean(false)
+    private sealed interface PlaybackSessionEvent {
+        data class Save(val songId: Long, val posMs: Long, val queueIds: List<Long>?) : PlaybackSessionEvent
+        data object Clear : PlaybackSessionEvent
+    }
+
     private val historyEvents = Channel<PlaybackHistoryEvent>(Channel.UNLIMITED)
+    private val sessionEvents = Channel<PlaybackSessionEvent>(Channel.UNLIMITED)
     private val historyTracker = PlaybackHistorySessionTracker(
         songExists = { id -> songDao.getById(id) != null },
         incrementPlayCount = { songId, now -> songStatsDao.incrementPlayCount(songId, now) },
@@ -110,6 +116,16 @@ class LibraryRepositoryImpl @Inject constructor(
                 }
             }
         }
+        scope.launch {
+            for (event in sessionEvents) {
+                when (event) {
+                    is PlaybackSessionEvent.Save ->
+                        preferencesDataSource.saveLastPlaybackPosition(event.songId, event.posMs, event.queueIds)
+                    PlaybackSessionEvent.Clear ->
+                        preferencesDataSource.clearLastPlaybackPosition()
+                }
+            }
+        }
         playbackController.setPlaybackCallbacks(
             onRecorded = { song, listenedMs ->
                 if (song.id > 0L) {
@@ -124,10 +140,11 @@ class LibraryRepositoryImpl @Inject constructor(
             },
             onPositionSave = { songId, posMs, queueIds ->
                 if (songId > 0L) {
-                    scope.launch {
-                        preferencesDataSource.saveLastPlaybackPosition(songId, posMs, queueIds)
-                    }
+                    sessionEvents.trySend(PlaybackSessionEvent.Save(songId, posMs, queueIds))
                 }
+            },
+            onSessionCleared = {
+                sessionEvents.trySend(PlaybackSessionEvent.Clear)
             },
             onListeningTime = { songId, deltaMs ->
                 if (songId > 0L && deltaMs > 0L) {

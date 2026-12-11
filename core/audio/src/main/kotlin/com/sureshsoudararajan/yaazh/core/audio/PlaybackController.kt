@@ -122,6 +122,7 @@ class PlaybackController @Inject constructor(
 
     private var onPlaybackRecorded: ((Song, Long) -> Unit)? = null
     private var onPositionSaved: ((Long, Long, List<Long>?) -> Unit)? = null
+    private var onSessionCleared: (() -> Unit)? = null
     private var onListeningTimeAdded: ((Long, Long) -> Unit)? = null
     private var listeningStartElapsedMs: Long = 0L
     private var activeListeningSongId: Long = 0L
@@ -130,10 +131,12 @@ class PlaybackController @Inject constructor(
         onRecorded: (Song, Long) -> Unit,
         onPositionSave: (Long, Long, List<Long>?) -> Unit,
         onListeningTime: ((Long, Long) -> Unit)? = null,
+        onSessionCleared: (() -> Unit)? = null,
     ) {
         onPlaybackRecorded = onRecorded
         onPositionSaved = onPositionSave
         onListeningTimeAdded = onListeningTime
+        this.onSessionCleared = onSessionCleared
     }
 
     @Synchronized
@@ -421,18 +424,20 @@ class PlaybackController @Inject constructor(
                         p.removeMediaItem(localIdx)
                     }
                     windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
-                    if (queueSongs.isEmpty()) {
-                        windowStartIndex = 0
-                        windowEndExclusive = 0
-                    } else {
+                    if (queueSongs.isNotEmpty()) {
                         maybeExtendWindow(p)
                     }
                 } else if (index < windowStartIndex) {
                     windowStartIndex = (windowStartIndex - 1).coerceAtLeast(0)
                     windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
                 }
-                syncStateFromPlayer(p)
-                persistSession(p, includeQueue = true)
+                if (queueSongs.isEmpty()) {
+                    resetEmptyQueueState(p)
+                } else {
+                    lastLogicalIndex = logicalIndex(p)
+                    syncStateFromPlayer(p)
+                    persistSession(p, includeQueue = true)
+                }
             }
         }
     }
@@ -490,24 +495,7 @@ class PlaybackController @Inject constructor(
             if (!changed) return@launch
             queueGeneration++
             if (queueSongs.isEmpty()) {
-                windowStartIndex = 0
-                windowEndExclusive = 0
-                lastLogicalIndex = -1
-                p?.stop()
-                if (p != null) {
-                    syncStateFromPlayer(p)
-                } else {
-                    _playbackState.update {
-                        it.copy(
-                            currentSong = null,
-                            queue = emptyList(),
-                            currentIndex = -1,
-                            isPlaying = false,
-                            canSkipPrevious = false,
-                            canSkipNext = false,
-                        )
-                    }
-                }
+                resetEmptyQueueState(p)
             } else if (p != null) {
                 if (p.mediaItemCount == 0) {
                     reanchorWindowAroundCurrentItem(p, windowStartIndex.coerceIn(0, queueSongs.lastIndex))
@@ -526,27 +514,40 @@ class PlaybackController @Inject constructor(
     fun clearQueue() {
         scope.launch {
             playSongsJob?.cancel()
-            val p = player ?: return@launch
             queueSongs.clear()
             queueGeneration++
-            unshuffledQueue = null
-            logicalShuffleEnabled = false
-            windowStartIndex = 0
-            windowEndExclusive = 0
-            lastLogicalIndex = -1
-            p.clearMediaItems()
-            p.stop()
-            _playbackState.update {
-                it.copy(
-                    currentSong = null,
-                    queue = emptyList(),
-                    currentIndex = -1,
-                    isPlaying = false,
-                    positionMs = 0L,
-                    durationMs = 0L,
-                )
-            }
+            resetEmptyQueueState(player)
         }
+    }
+
+    private fun resetEmptyQueueState(p: ExoPlayer?) {
+        applyEmptyQueueTransition(
+            remainingCount = queueSongs.size,
+            resetIndicesAndFlags = { reset ->
+                unshuffledQueue = null
+                logicalShuffleEnabled = reset.logicalShuffleEnabled
+                windowStartIndex = reset.windowStartIndex
+                windowEndExclusive = reset.windowEndExclusive
+                lastLogicalIndex = reset.lastLogicalIndex
+                crossfadeTriggeredForIndex = reset.crossfadeTriggeredForIndex
+            },
+            stopPlayerAndClearItems = {
+                fadeJob?.cancel()
+                yaazhAudioProcessor.fadeMultiplier = 1f
+                p?.playWhenReady = false
+                p?.stop()
+                p?.clearMediaItems()
+                p?.shuffleModeEnabled = false
+            },
+            clearPersistedSession = { onSessionCleared?.invoke() },
+            syncState = {
+                if (p != null) {
+                    syncStateFromPlayer(p, explicitPositionMs = 0L)
+                } else {
+                    _playbackState.update { clearPlaybackStateMetadata(it) }
+                }
+            },
+        )
     }
 
     fun togglePlayPause() {
@@ -1631,4 +1632,40 @@ internal suspend fun shuffleQueueSnapshotIfUnchanged(
         }
     }
     return if (startGeneration == currentGeneration()) shuffled else null
+}
+
+internal data class EmptyQueueResetValues(
+    val logicalShuffleEnabled: Boolean = false,
+    val windowStartIndex: Int = 0,
+    val windowEndExclusive: Int = 0,
+    val lastLogicalIndex: Int = -1,
+    val crossfadeTriggeredForIndex: Int = -1,
+)
+
+internal fun clearPlaybackStateMetadata(state: PlaybackState): PlaybackState =
+    state.copy(
+        currentSong = null,
+        queue = emptyList(),
+        currentIndex = -1,
+        isPlaying = false,
+        positionMs = 0L,
+        durationMs = 0L,
+        shuffleEnabled = false,
+        canSkipPrevious = false,
+        canSkipNext = false,
+    )
+
+internal inline fun applyEmptyQueueTransition(
+    remainingCount: Int,
+    resetIndicesAndFlags: (EmptyQueueResetValues) -> Unit,
+    stopPlayerAndClearItems: () -> Unit,
+    clearPersistedSession: () -> Unit,
+    syncState: () -> Unit,
+): Boolean {
+    if (remainingCount > 0) return false
+    resetIndicesAndFlags(EmptyQueueResetValues())
+    stopPlayerAndClearItems()
+    clearPersistedSession()
+    syncState()
+    return true
 }

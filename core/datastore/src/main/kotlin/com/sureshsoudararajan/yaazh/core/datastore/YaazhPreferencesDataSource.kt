@@ -362,6 +362,14 @@ class YaazhPreferencesDataSource @Inject constructor(
         }
     }
 
+    fun clearLastPlaybackPosition() {
+        positionPrefs.edit()
+            .remove(PREF_LAST_PLAYED_SONG_ID)
+            .remove(PREF_LAST_PLAYED_POS_MS)
+            .remove(PREF_LAST_PLAYED_QUEUE_IDS)
+            .apply()
+    }
+
     fun getLastPlaybackPosition(): Pair<Long, Long> {
         val songId = positionPrefs.getLong(PREF_LAST_PLAYED_SONG_ID, 0L)
         val posMs = positionPrefs.getLong(PREF_LAST_PLAYED_POS_MS, 0L).coerceAtLeast(0L)
