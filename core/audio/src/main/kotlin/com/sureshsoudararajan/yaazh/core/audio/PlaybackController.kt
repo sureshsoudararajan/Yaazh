@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -837,18 +838,55 @@ class PlaybackController @Inject constructor(
 
     fun playExternalUri(uriString: String, displayTitle: String? = null) {
         val uri = uriString.toUri()
-        val format = AudioFormatDetector.detect(headerBytes = null, mimeType = null, fileNameOrPath = uriString)
-        val syntheticId = -((uriString.hashCode().toLong() and 0x7FFF_FFFFL).coerceAtLeast(1L))
-        val song = Song(
-            id = syntheticId,
-            title = displayTitle ?: uri.lastPathSegment ?: "Audio Track",
-            artist = "External File",
-            album = "",
-            filePath = uriString,
-            contentUri = uriString,
-            audioFormat = format,
-        )
-        playSongs(listOf(song), 0)
+        scope.launch {
+            val resolved = withContext(dispatchers.io) {
+                resolveExternalAudioMetadata(
+                    uriString = uriString,
+                    explicitDisplayTitle = displayTitle,
+                    fallbackLastPathSegment = uri.lastPathSegment,
+                    queryDisplayName = {
+                        runCatching {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(OpenableColumns.DISPLAY_NAME),
+                                null,
+                                null,
+                                null,
+                            )?.use { cursor ->
+                                val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (col >= 0 && cursor.moveToFirst()) cursor.getString(col) else null
+                            }
+                        }.getOrNull()
+                    },
+                    resolveMimeType = {
+                        runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                    },
+                    detectFromHeader = { mime, fileNameHint ->
+                        runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                AudioFormatDetector.detectFromStream(
+                                    inputStream = stream,
+                                    mimeType = mime,
+                                    fileNameOrPath = fileNameHint ?: uriString,
+                                )
+                            }
+                        }.getOrNull()
+                    },
+                )
+            }
+            val syntheticId = -((uriString.hashCode().toLong() and 0x7FFF_FFFFL).coerceAtLeast(1L))
+            val song = Song(
+                id = syntheticId,
+                title = resolved.title,
+                artist = "External File",
+                album = "",
+                filePath = uriString,
+                contentUri = uriString,
+                mimeType = resolved.mimeType,
+                audioFormat = resolved.audioFormat,
+            )
+            playSongs(listOf(song), 0)
+        }
     }
 
     fun clearError() {
@@ -1811,4 +1849,49 @@ internal inline fun releasePlaybackResources(
     cancelJobsAndResetGain()
     unregisterHardware()
     releasePlayerInstance()
+}
+
+internal data class ResolvedExternalAudioMetadata(
+    val title: String,
+    val mimeType: String,
+    val audioFormat: AudioFormat,
+)
+
+internal fun resolveExternalAudioMetadata(
+    uriString: String,
+    explicitDisplayTitle: String?,
+    fallbackLastPathSegment: String?,
+    queryDisplayName: () -> String?,
+    resolveMimeType: () -> String?,
+    detectFromHeader: (mimeType: String?, fileNameHint: String?) -> AudioFormat?,
+): ResolvedExternalAudioMetadata {
+    val openableName = queryDisplayName()?.trim()?.ifBlank { null }
+    val contentMime = resolveMimeType()?.trim()?.takeIf { it.isNotBlank() && it != "*/*" }
+    val nameForDetection = openableName ?: fallbackLastPathSegment?.takeIf { it.isNotBlank() } ?: uriString
+    val detectedFormat = detectFromHeader(contentMime, nameForDetection)
+        ?.takeIf { it != AudioFormat.UNKNOWN }
+        ?: AudioFormatDetector.detect(
+            headerBytes = null,
+            mimeType = contentMime,
+            fileNameOrPath = nameForDetection,
+        )
+    val rawTitle = explicitDisplayTitle?.trim()?.ifBlank { null }
+        ?: openableName
+        ?: fallbackLastPathSegment?.substringAfterLast('/')?.trim()?.ifBlank { null }
+        ?: "Audio Track"
+    val dot = rawTitle.lastIndexOf('.')
+    val title = if (dot > 0 && AudioFormat.fromExtension(rawTitle.substring(dot + 1)) != AudioFormat.UNKNOWN) {
+        rawTitle.substring(0, dot)
+    } else {
+        rawTitle
+    }
+    val effectiveMime = contentMime?.takeIf { AudioFormat.fromMimeType(it) != AudioFormat.UNKNOWN }
+        ?: detectedFormat.mimeTypes.firstOrNull()
+        ?: contentMime
+        ?: ""
+    return ResolvedExternalAudioMetadata(
+        title = title,
+        mimeType = effectiveMime,
+        audioFormat = detectedFormat,
+    )
 }

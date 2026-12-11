@@ -318,7 +318,7 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return
-                mainViewModel.playExternalUri(uri.toString(), uri.lastPathSegment)
+                mainViewModel.playExternalUri(uri.toString(), null)
             }
             "com.sureshsoudararajan.yaazh.SHORTCUT_SEARCH" -> {
                 pendingShortcut = ShortcutDestination.SEARCH
