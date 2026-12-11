@@ -516,6 +516,51 @@ class LyricsSystemTest {
         assertEquals("Otha Sollaala En Usura Eduthu", result.lines.single().text)
     }
 
+    @Test
+    fun `lyrics_cache isolates identical metadata across different song IDs`() = runTest {
+        val cache = InMemoryLyricsCacheStore()
+        val repo = createTestableRepository(
+            cache,
+            object : LyricsProvider {
+                override val providerId = "lrclib"
+                override suspend fun fetchByTags(query: LyricsQuery) = LyricsProviderResult.NotFound
+                override suspend fun search(query: LyricsQuery) = emptyList<LyricsSearchCandidate>()
+            },
+        ).apply {
+            prefsProvider = { PlaybackPreferences(fetchLyricsOnline = false, preferSyncedLyrics = true) }
+            localSource = object : LyricsLocalSource {
+                override suspend fun readEmbeddedLyrics(song: Song): String? = when (song.id) {
+                    1L -> "[00:01.00]Lyrics for Song One"
+                    else -> "[00:01.00]Lyrics for Song Two"
+                }
+
+                override suspend fun readSidecarLyrics(song: Song): Pair<String, String>? = null
+                override fun logDebug(message: String) = Unit
+            }
+        }
+
+        val song1 = Song(
+            id = 1L,
+            title = "Same Track",
+            artist = "Same Artist",
+            album = "Same Album",
+            durationMs = 180_000L,
+            contentUri = "content://media/1",
+            audioFormat = AudioFormat.MP3,
+        )
+        val song2 = song1.copy(id = 2L, contentUri = "content://media/2")
+
+        repo.loadLyricsForSong(song1)
+        repo.loadLyricsForSong(song2)
+
+        val entry1 = repo.loadLyricsForSong(song1)!!
+        val entry2 = repo.loadLyricsForSong(song2)!!
+        assertTrue(entry1.isFromCache)
+        assertTrue(entry2.isFromCache)
+        assertEquals("Lyrics for Song One", entry1.lines.single().text)
+        assertEquals("Lyrics for Song Two", entry2.lines.single().text)
+    }
+
     // -------------------------------------------------------------------------
     // Helpers & Fakes
     // -------------------------------------------------------------------------

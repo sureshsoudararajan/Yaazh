@@ -1,9 +1,11 @@
 package com.sureshsoudararajan.yaazh.data.repository
 
 import android.content.Context
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
+import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import com.sureshsoudararajan.yaazh.core.audio.ffmpeg.FfmpegNativeBridge
@@ -109,7 +111,7 @@ class LyricsRepositoryImpl @Inject constructor(
         }
     }
 
-    internal var localSource: LyricsLocalSource = AndroidLyricsLocalSource(context)
+    internal var localSource: LyricsLocalSource = AndroidLyricsLocalSource(context, preferencesDataSource)
 
     private val repoScope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val batchProgressFlow = MutableStateFlow(LyricsBatchProgress())
@@ -480,15 +482,18 @@ class LyricsRepositoryImpl @Inject constructor(
         }
 
         if (!bypassNonManualCache) {
-            cacheStore.getByKey(cacheKey)?.let { cached ->
-                val sameFile = cached.fileUriOrPath.isBlank() || songFileRef.isBlank() || cached.fileUriOrPath == songFileRef
-                val expiresAt = cached.expiresAt
+            val legacyKey = computeCacheKey(query)
+            val cached = cacheStore.getByKey(cacheKey)
+                ?: cacheStore.getByKey(legacyKey)?.takeIf { it.songId == song.id }
+            cached?.let { cachedEntry ->
+                val sameFile = cachedEntry.fileUriOrPath.isBlank() || songFileRef.isBlank() || cachedEntry.fileUriOrPath == songFileRef
+                val expiresAt = cachedEntry.expiresAt
                 val validExpiry = expiresAt == null || expiresAt > now
-                val staleWatermark = cached.source == SOURCE_EMBEDDED &&
-                    LyricsNormalizer.isPromoOrWatermarkText(cached.content)
+                val staleWatermark = cachedEntry.source == SOURCE_EMBEDDED &&
+                    LyricsNormalizer.isPromoOrWatermarkText(cachedEntry.content)
                 if (sameFile && validExpiry && !staleWatermark) {
-                    localSource.logDebug("songId=${song.id} source=cache(${cached.source}) lrclibId=${cached.lrclibId}")
-                    return when (cached.source) {
+                    localSource.logDebug("songId=${song.id} source=cache(${cachedEntry.source}) lrclibId=${cachedEntry.lrclibId}")
+                    return when (cachedEntry.source) {
                         SOURCE_NEGATIVE -> LyricsData(
                             songId = song.id,
                             isSynchronized = false,
@@ -500,10 +505,10 @@ class LyricsRepositoryImpl @Inject constructor(
                         )
                         else -> EnhancedLrcParser.parse(
                             songId = song.id,
-                            rawText = cached.content,
-                            sourceLabel = sourceDisplayLabel(cached.source, cached.instrumental),
-                            sourceType = mapSourceType(cached.source),
-                            isInstrumental = cached.instrumental,
+                            rawText = cachedEntry.content,
+                            sourceLabel = sourceDisplayLabel(cachedEntry.source, cachedEntry.instrumental),
+                            sourceType = mapSourceType(cachedEntry.source),
+                            isInstrumental = cachedEntry.instrumental,
                             isFromCache = true,
                         )
                     }
@@ -723,12 +728,10 @@ class LyricsRepositoryImpl @Inject constructor(
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun buildCacheKey(song: Song, query: LyricsQuery): String {
-        return if (query.title.isBlank() && query.artist.isBlank()) {
-            "song_${song.id}_${song.durationMs / 1000L}"
-        } else {
-            computeCacheKey(query)
-        }
+    internal fun buildCacheKey(song: Song, query: LyricsQuery): String {
+        // Scope every lyrics_cache key by song.id so two files with matching/empty tags
+        // never overwrite each other on the primary key.
+        return "song_${song.id}_${computeCacheKey(query)}"
     }
 
     private fun selectContent(candidate: LyricsSearchCandidate, preferSynced: Boolean): String {
@@ -765,6 +768,7 @@ class LyricsRepositoryImpl @Inject constructor(
 
     private class AndroidLyricsLocalSource(
         private val context: Context,
+        private val preferencesDataSource: YaazhPreferencesDataSource,
     ) : LyricsLocalSource {
 
         @OptIn(UnstableApi::class)
@@ -800,26 +804,142 @@ class LyricsRepositoryImpl @Inject constructor(
         }
 
         override suspend fun readSidecarLyrics(song: Song): Pair<String, String>? {
-            if (!song.filePath.startsWith("/") || !PathValidator.isSafeLocalFile(song.filePath)) {
-                return null
+            if (song.filePath.startsWith("/") && PathValidator.isSafeLocalFile(song.filePath)) {
+                val audioFile = File(song.filePath)
+                val baseName = audioFile.nameWithoutExtension
+                val parent = audioFile.parentFile
+                if (parent != null && parent.isDirectory) {
+                    val files = parent.listFiles()
+                    if (files != null) {
+                        val sidecar = files.firstOrNull { f ->
+                            f.isFile && f.length() in 1..MAX_SIDECAR_BYTES &&
+                                f.name.equals("$baseName.lrc", ignoreCase = true)
+                        } ?: files.firstOrNull { f ->
+                            f.isFile && f.length() in 1..MAX_SIDECAR_BYTES &&
+                                f.name.equals("$baseName.txt", ignoreCase = true)
+                        }
+                        if (sidecar != null) {
+                            val bytes = runCatching { sidecar.readBytes() }.getOrNull()
+                            if (bytes != null) {
+                                val decoded = EnhancedLrcParser.decodeBytes(bytes)
+                                decoded.takeIf { it.isNotBlank() }?.let { return it to sidecar.name }
+                            }
+                        }
+                    }
+                }
             }
-            val audioFile = File(song.filePath)
-            val baseName = audioFile.nameWithoutExtension
-            val parent = audioFile.parentFile ?: return null
-            if (!parent.isDirectory) return null
+            return readSafSidecarLyrics(song)
+        }
 
-            val files = parent.listFiles() ?: return null
-            val sidecar = files.firstOrNull { f ->
-                f.isFile && f.length() in 1..512_000 &&
-                    f.name.equals("$baseName.lrc", ignoreCase = true)
-            } ?: files.firstOrNull { f ->
-                f.isFile && f.length() in 1..512_000 &&
-                    f.name.equals("$baseName.txt", ignoreCase = true)
-            } ?: return null
+        private suspend fun readSafSidecarLyrics(song: Song): Pair<String, String>? {
+            val contentUriStr = song.contentUri.ifBlank { song.filePath }
+            if (!contentUriStr.startsWith("content://")) return null
+            val songUri = runCatching { contentUriStr.toUri() }.getOrNull() ?: return null
+            val displayName = song.fileName.ifBlank {
+                runCatching {
+                    context.contentResolver.query(songUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull().orEmpty()
+            }
+            val baseName = displayName.substringBeforeLast('.', displayName)
+            if (baseName.isBlank()) return null
 
-            val bytes = runCatching { sidecar.readBytes() }.getOrNull() ?: return null
-            val decoded = EnhancedLrcParser.decodeBytes(bytes)
-            return decoded.takeIf { it.isNotBlank() }?.let { it to sidecar.name }
+            val safTreeUris = runCatching {
+                preferencesDataSource.safTreeUris.first()
+            }.getOrDefault(emptySet())
+            val songDocId = runCatching { DocumentsContract.getDocumentId(songUri) }.getOrNull()
+
+            for (treeStr in safTreeUris) {
+                val treeUri = runCatching { treeStr.toUri() }.getOrNull() ?: continue
+                val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: continue
+                val parentDoc = resolveSafParentDir(
+                    rootDoc = rootDoc,
+                    treeUri = treeUri,
+                    songUri = songUri,
+                    songDocId = songDocId,
+                ) ?: continue
+                val children = parentDoc.listFiles()
+                val match = selectSidecarDocument(children, baseName) ?: continue
+                val bytes = runCatching {
+                    context.contentResolver.openInputStream(match.uri)?.use { stream ->
+                        readStreamWithLimit(stream, MAX_SIDECAR_BYTES)
+                    }
+                }.getOrNull() ?: continue
+                val decoded = EnhancedLrcParser.decodeBytes(bytes)
+                if (decoded.isNotBlank()) {
+                    return decoded to (match.name ?: "$baseName.lrc")
+                }
+            }
+            return null
+        }
+
+        private fun resolveSafParentDir(
+            rootDoc: DocumentFile,
+            treeUri: android.net.Uri,
+            songUri: android.net.Uri,
+            songDocId: String?,
+        ): DocumentFile? {
+            if (songDocId != null) {
+                val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                if (treeDocId != null) {
+                    val relSegments = extractSafParentSegments(treeDocId, songDocId)
+                    if (relSegments != null) {
+                        var current: DocumentFile = rootDoc
+                        var walked = true
+                        for (seg in relSegments) {
+                            val next = current.findFile(seg)
+                            if (next != null && next.isDirectory) {
+                                current = next
+                            } else {
+                                walked = false
+                                break
+                            }
+                        }
+                        if (walked) return current
+                    }
+                }
+            }
+            val songTreePrefix = songUri.toString().substringBefore("/document/", "")
+            val treePrefix = treeUri.toString().substringBefore("/document/", "")
+            if (songTreePrefix.isNotBlank() && songTreePrefix == treePrefix) {
+                return findParentDocumentBounded(rootDoc, songUri.toString(), maxDepth = 3)
+            }
+            return null
+        }
+
+        private fun findParentDocumentBounded(
+            dir: DocumentFile,
+            targetUri: String,
+            maxDepth: Int,
+        ): DocumentFile? {
+            if (maxDepth < 0) return null
+            for (child in dir.listFiles()) {
+                if (child.isFile && child.uri.toString() == targetUri) {
+                    return dir
+                }
+            }
+            if (maxDepth == 0) return null
+            for (child in dir.listFiles()) {
+                if (child.isDirectory) {
+                    findParentDocumentBounded(child, targetUri, maxDepth - 1)?.let { return it }
+                }
+            }
+            return null
+        }
+
+        private fun selectSidecarDocument(children: Array<DocumentFile>, baseName: String): DocumentFile? {
+            var txtFallback: DocumentFile? = null
+            for (doc in children) {
+                if (!doc.isFile) continue
+                val name = doc.name ?: continue
+                if (doc.length() !in 1..MAX_SIDECAR_BYTES) continue
+                if (name.equals("$baseName.lrc", ignoreCase = true)) return doc
+                if (txtFallback == null && name.equals("$baseName.txt", ignoreCase = true)) {
+                    txtFallback = doc
+                }
+            }
+            return txtFallback
         }
 
         override fun logDebug(message: String) {
@@ -835,6 +955,19 @@ class LyricsRepositoryImpl @Inject constructor(
         const val SOURCE_NEGATIVE = "negative"
         const val NEGATIVE_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val MAX_LRC_IMPORT_BYTES = 1024 * 1024
+        const val MAX_SIDECAR_BYTES = 512_000
+
+        internal fun extractSafParentSegments(treeDocId: String, fileDocId: String): List<String>? {
+            val relative = when {
+                treeDocId.endsWith(":") && fileDocId.startsWith(treeDocId) ->
+                    fileDocId.removePrefix(treeDocId)
+                fileDocId.startsWith("$treeDocId/") ->
+                    fileDocId.removePrefix("$treeDocId/")
+                else -> return null
+            }.trim('/')
+            val parts = relative.split('/').filter { it.isNotEmpty() }
+            return if (parts.isEmpty()) null else parts.dropLast(1)
+        }
 
         internal fun readStreamWithLimit(
             stream: java.io.InputStream,

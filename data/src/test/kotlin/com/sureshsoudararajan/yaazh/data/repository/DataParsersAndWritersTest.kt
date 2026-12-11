@@ -444,4 +444,23 @@ class DataParsersAndWritersTest {
             assertTrue("Expected CancellationException to propagate", cancelled)
         }
     }
+
+    @Test
+    fun `SAF parent segment extraction handles root volume and nested folders`() {
+        assertEquals(
+            listOf("Jazz", "Miles"),
+            LyricsRepositoryImpl.extractSafParentSegments("primary:Music", "primary:Music/Jazz/Miles/track.flac"),
+        )
+        assertEquals(
+            emptyList<String>(),
+            LyricsRepositoryImpl.extractSafParentSegments("primary:Music", "primary:Music/track.mp3"),
+        )
+        assertEquals(
+            listOf("Folder"),
+            LyricsRepositoryImpl.extractSafParentSegments("1234-5678:", "1234-5678:Folder/song.ogg"),
+        )
+        org.junit.Assert.assertNull(
+            LyricsRepositoryImpl.extractSafParentSegments("primary:Music", "primary:Other/song.mp3"),
+        )
+    }
 }
