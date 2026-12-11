@@ -15,23 +15,71 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SongDao {
-    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
-    fun observeAllByTitleAsc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeAllByTitleAsc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE DESC")
-    fun observeAllByTitleDesc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.title COLLATE NOCASE DESC
+        """
+    )
+    fun observeAllByTitleDesc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC")
-    fun observeAllByArtistAsc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.artist COLLATE NOCASE ASC, songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeAllByArtistAsc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY album COLLATE NOCASE ASC, disc_number ASC, track_number ASC")
-    fun observeAllByAlbumAsc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.album COLLATE NOCASE ASC, songs.disc_number ASC, songs.track_number ASC
+        """
+    )
+    fun observeAllByAlbumAsc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY duration_ms DESC")
-    fun observeAllByDurationDesc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.duration_ms DESC
+        """
+    )
+    fun observeAllByDurationDesc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY date_added_sec DESC")
-    fun observeAllByDateAddedDesc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.date_added_sec DESC
+        """
+    )
+    fun observeAllByDateAddedDesc(): Flow<List<SongWithStatsRow>>
 
     @Query(
         """
@@ -44,14 +92,39 @@ interface SongDao {
     )
     fun observeAllByPlayCountDesc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY year DESC, title COLLATE NOCASE ASC")
-    fun observeAllByYearDesc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.year DESC, songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeAllByYearDesc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY file_size_bytes DESC")
-    fun observeAllBySizeDesc(): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.file_size_bytes DESC
+        """
+    )
+    fun observeAllBySizeDesc(): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs ORDER BY date_added_sec DESC LIMIT :limit")
-    fun observeRecentlyAdded(limit: Int): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        ORDER BY songs.date_added_sec DESC
+        LIMIT :limit
+        """
+    )
+    fun observeRecentlyAdded(limit: Int): Flow<List<SongWithStatsRow>>
 
     @Query(
         """
@@ -77,33 +150,90 @@ interface SongDao {
     )
     fun observeMostPlayed(limit: Int): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs WHERE is_favorite = 1 ORDER BY title COLLATE NOCASE ASC")
-    fun observeFavorites(): Flow<List<SongEntity>>
-
-    @Query("SELECT * FROM songs WHERE LOWER(file_path) LIKE '%/download/%' OR LOWER(file_path) LIKE '%/downloads/%' ORDER BY date_added_sec DESC")
-    fun observeDownloads(): Flow<List<SongEntity>>
-
-    @Query("SELECT * FROM songs WHERE file_size_bytes >= :minSizeBytes ORDER BY file_size_bytes DESC")
-    fun observeLargeFiles(minSizeBytes: Long): Flow<List<SongEntity>>
-
-    @Query("SELECT * FROM songs WHERE album_id = :albumId ORDER BY disc_number ASC, track_number ASC, title COLLATE NOCASE ASC")
-    fun observeSongsByAlbum(albumId: Long): Flow<List<SongEntity>>
-
-    @Query("SELECT * FROM songs WHERE artist_id = :artistId ORDER BY album COLLATE NOCASE ASC, disc_number ASC, track_number ASC")
-    fun observeSongsByArtist(artistId: Long): Flow<List<SongEntity>>
-
-    @Query("SELECT * FROM songs WHERE LOWER(genre) = LOWER(:genre) ORDER BY title COLLATE NOCASE ASC")
-    fun observeSongsByGenre(genre: String): Flow<List<SongEntity>>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE songs.is_favorite = 1
+        ORDER BY songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeFavorites(): Flow<List<SongWithStatsRow>>
 
     @Query(
         """
-        SELECT * FROM songs
-        WHERE file_path LIKE :escapedFolderPrefix || '/%' ESCAPE '!'
-          AND file_path NOT LIKE :escapedFolderPrefix || '/%/%' ESCAPE '!'
-        ORDER BY title COLLATE NOCASE ASC
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE LOWER(songs.file_path) LIKE '%/download/%' OR LOWER(songs.file_path) LIKE '%/downloads/%'
+        ORDER BY songs.date_added_sec DESC
         """
     )
-    fun observeSongsByFolderPrefix(escapedFolderPrefix: String): Flow<List<SongEntity>>
+    fun observeDownloads(): Flow<List<SongWithStatsRow>>
+
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE songs.file_size_bytes >= :minSizeBytes
+        ORDER BY songs.file_size_bytes DESC
+        """
+    )
+    fun observeLargeFiles(minSizeBytes: Long): Flow<List<SongWithStatsRow>>
+
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE songs.album_id = :albumId
+        ORDER BY songs.disc_number ASC, songs.track_number ASC, songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsByAlbum(albumId: Long): Flow<List<SongWithStatsRow>>
+
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE songs.artist_id = :artistId
+        ORDER BY songs.album COLLATE NOCASE ASC, songs.disc_number ASC, songs.track_number ASC
+        """
+    )
+    fun observeSongsByArtist(artistId: Long): Flow<List<SongWithStatsRow>>
+
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE LOWER(songs.genre) = LOWER(:genre)
+        ORDER BY songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsByGenre(genre: String): Flow<List<SongWithStatsRow>>
+
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE songs.file_path LIKE :escapedFolderPrefix || '/%' ESCAPE '!'
+          AND songs.file_path NOT LIKE :escapedFolderPrefix || '/%/%' ESCAPE '!'
+        ORDER BY songs.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsByFolderPrefix(escapedFolderPrefix: String): Flow<List<SongWithStatsRow>>
 
     @Query(
         """
@@ -158,31 +288,46 @@ interface SongDao {
 
     @Query(
         """
-        SELECT songs.* FROM songs
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
         JOIN songs_fts ON songs.id = songs_fts.rowid
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
         WHERE songs_fts MATCH :ftsQuery
         ORDER BY songs.title COLLATE NOCASE ASC
         LIMIT 200
         """
     )
-    fun searchSongsFts(ftsQuery: String): Flow<List<SongEntity>>
+    fun searchSongsFts(ftsQuery: String): Flow<List<SongWithStatsRow>>
 
     @Query(
         """
-        SELECT * FROM songs
-        WHERE title LIKE '%' || :query || '%'
-           OR artist LIKE '%' || :query || '%'
-           OR album LIKE '%' || :query || '%'
-           OR genre LIKE '%' || :query || '%'
-           OR file_path LIKE '%' || :query || '%'
-        ORDER BY title COLLATE NOCASE ASC
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE songs.title LIKE '%' || :query || '%'
+           OR songs.artist LIKE '%' || :query || '%'
+           OR songs.album LIKE '%' || :query || '%'
+           OR songs.genre LIKE '%' || :query || '%'
+           OR songs.file_path LIKE '%' || :query || '%'
+        ORDER BY songs.title COLLATE NOCASE ASC
         LIMIT 200
         """
     )
-    fun searchSongsLike(query: String): Flow<List<SongEntity>>
+    fun searchSongsLike(query: String): Flow<List<SongWithStatsRow>>
 
-    @Query("SELECT * FROM songs WHERE id = :songId LIMIT 1")
-    fun observeById(songId: Long): Flow<SongEntity?>
+    @Query(
+        """
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
+        WHERE songs.id = :songId
+        LIMIT 1
+        """
+    )
+    fun observeById(songId: Long): Flow<SongWithStatsRow?>
 
     @Query("SELECT * FROM songs WHERE id = :songId LIMIT 1")
     suspend fun getById(songId: Long): SongEntity?

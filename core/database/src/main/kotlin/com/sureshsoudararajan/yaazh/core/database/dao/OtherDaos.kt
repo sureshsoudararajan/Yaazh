@@ -15,6 +15,7 @@ import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistSummaryRow
 import com.sureshsoudararajan.yaazh.core.database.entity.SearchHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongStatsEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.SongWithStatsRow
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -50,13 +51,16 @@ interface PlaylistDao {
 
     @Query(
         """
-        SELECT songs.* FROM songs
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
         INNER JOIN playlist_songs ON songs.id = playlist_songs.song_id
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
         WHERE playlist_songs.playlist_id = :playlistId
         ORDER BY playlist_songs.position ASC
         """
     )
-    fun observePlaylistSongs(playlistId: Long): Flow<List<SongEntity>>
+    fun observePlaylistSongs(playlistId: Long): Flow<List<SongWithStatsRow>>
 
     @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = :playlistId")
     suspend fun getSongCount(playlistId: Long): Int

@@ -142,11 +142,6 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override fun observeSongs(sortOrder: SortOrder): Flow<List<Song>> {
-        if (sortOrder == SortOrder.PLAY_COUNT_DESC) {
-            return songDao.observeAllByPlayCountDesc()
-                .map { list -> list.map { it.toDomain() } }
-                .flowOn(dispatchers.default)
-        }
         val source = when (sortOrder) {
             SortOrder.TITLE_ASC -> songDao.observeAllByTitleAsc()
             SortOrder.TITLE_DESC -> songDao.observeAllByTitleDesc()
@@ -154,9 +149,9 @@ class LibraryRepositoryImpl @Inject constructor(
             SortOrder.ALBUM_ASC -> songDao.observeAllByAlbumAsc()
             SortOrder.DURATION_DESC -> songDao.observeAllByDurationDesc()
             SortOrder.DATE_ADDED_DESC -> songDao.observeAllByDateAddedDesc()
+            SortOrder.PLAY_COUNT_DESC -> songDao.observeAllByPlayCountDesc()
             SortOrder.YEAR_DESC -> songDao.observeAllByYearDesc()
             SortOrder.SIZE_DESC -> songDao.observeAllBySizeDesc()
-            SortOrder.PLAY_COUNT_DESC -> error("Handled above")
         }
         return source.map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
     }
@@ -171,9 +166,9 @@ class LibraryRepositoryImpl @Inject constructor(
         songDao.observeGenres().map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeFolders(): Flow<List<FolderItem>> =
-        songDao.observeAllByTitleAsc().map { entities ->
-            entities.groupBy { entity ->
-                extractFolderKey(entity)
+        songDao.observeAllByTitleAsc().map { rows ->
+            rows.groupBy { row ->
+                extractFolderKey(row.song)
             }.map { (folderPath, items) ->
                 val isSaf = !folderPath.startsWith("/")
                 val displayName = if (isSaf) {
@@ -185,7 +180,7 @@ class LibraryRepositoryImpl @Inject constructor(
                     path = folderPath,
                     displayName = displayName,
                     songCount = items.size,
-                    totalSizeBytes = items.sumOf { it.fileSizeBytes },
+                    totalSizeBytes = items.sumOf { it.song.fileSizeBytes },
                     isSafUri = isSaf,
                 )
             }.sortedBy { it.displayName.lowercase() }
@@ -230,8 +225,8 @@ class LibraryRepositoryImpl @Inject constructor(
                 .flowOn(dispatchers.default)
         } else {
             songDao.observeAllByTitleAsc()
-                .map { entities ->
-                    entities.filter { !it.filePath.startsWith("/") && extractFolderKey(it) == folderPath }
+                .map { rows ->
+                    rows.filter { !it.song.filePath.startsWith("/") && extractFolderKey(it.song) == folderPath }
                         .map { it.toDomain() }
                 }
                 .flowOn(dispatchers.default)

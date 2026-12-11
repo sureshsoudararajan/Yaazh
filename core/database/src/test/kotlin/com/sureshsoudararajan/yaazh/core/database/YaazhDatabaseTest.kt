@@ -58,7 +58,7 @@ class YaazhDatabaseTest {
 
         val all = songDao.observeAllByTitleAsc().first()
         assertEquals(1, all.size)
-        assertEquals("Midnight Raga (Remastered)", all.first().title)
+        assertEquals("Midnight Raga (Remastered)", all.first().song.title)
 
         val fts = songDao.searchSongsFts("Midnight*").first()
         assertEquals(1, fts.size)
@@ -91,12 +91,12 @@ class YaazhDatabaseTest {
         playlistDao.replacePlaylistOrder(playlistId, listOf(id2, id1), 2000L)
 
         val songs = playlistDao.observePlaylistSongs(playlistId).first()
-        assertEquals(listOf("Track Two", "Track One"), songs.map { it.title })
+        assertEquals(listOf("Track Two", "Track One"), songs.map { it.song.title })
 
         songDao.deleteByIds(listOf(id2))
         val afterDelete = playlistDao.observePlaylistSongs(playlistId).first()
         assertEquals(1, afterDelete.size)
-        assertTrue(afterDelete.first().title == "Track One")
+        assertTrue(afterDelete.first().song.title == "Track One")
     }
 
     @Test
