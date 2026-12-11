@@ -375,4 +375,19 @@ class DataParsersAndWritersTest {
         assertEquals("Track 1.5", extensionless)
         assertEquals("Track 1.5", deriveTitleFromRename(extensionless, ""))
     }
+
+    @Test
+    fun `MusicLibraryScanner synthetic album and artist IDs are negative 64-bit case-insensitive and distinct`() {
+        val a1 = com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner.stableSyntheticAlbumId("Abbey Road", "The Beatles")
+        val a2 = com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner.stableSyntheticAlbumId(" abbey road ", "the beatles")
+        val otherAlbumArtist = com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner.stableSyntheticAlbumId("Abbey Road", "Other Band")
+        val artistId = com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner.stableSyntheticArtistId("Abbey Road")
+
+        assertTrue("Synthetic album ID must be negative to avoid MediaStore collision", a1 < 0L)
+        assertTrue(otherAlbumArtist < 0L)
+        assertTrue(artistId < 0L)
+        assertEquals(a1, a2)
+        assertTrue(a1 != otherAlbumArtist)
+        assertTrue(a1 != artistId)
+    }
 }
