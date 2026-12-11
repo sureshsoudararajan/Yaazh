@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -349,6 +350,29 @@ fun HomeRoute(
                 }
             }
         }
+    }
+
+    if (state.showOnlineLyricsPrompt) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissOnlineLyricsPrompt,
+            title = { Text("Enable Online Lyrics?") },
+            text = {
+                Text(
+                    "Online lyrics lookup is currently disabled. Allow Yaazh to contact LRCLIB to fetch missing lyrics for your library? You can change this anytime in Settings.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmOnlineLyricsFetch) {
+                    Text("Allow & Fetch")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissOnlineLyricsPrompt) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

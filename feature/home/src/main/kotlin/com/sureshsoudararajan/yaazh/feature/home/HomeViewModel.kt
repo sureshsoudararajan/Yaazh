@@ -16,9 +16,11 @@ import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PlaylistRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -36,6 +38,7 @@ data class HomeUiState(
     val totalSongCount: Int = 0,
     val scanProgress: ScanProgress = ScanProgress(),
     val lyricsBatchProgress: LyricsBatchProgress = LyricsBatchProgress(),
+    val showOnlineLyricsPrompt: Boolean = false,
 )
 
 @HiltViewModel
@@ -47,6 +50,8 @@ class HomeViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     dispatchers: DispatcherProvider,
 ) : ViewModel() {
+
+    private val showOnlineLyricsPromptFlow = MutableStateFlow(false)
 
     private val librarySnapshot = combine(
         libraryRepository.observeRecentlyPlayed(12),
@@ -66,6 +71,7 @@ class HomeViewModel @Inject constructor(
         libraryRepository.observeArtists(),
         libraryRepository.observeScanProgress(),
         lyricsRepository.observeBatchProgress(),
+        showOnlineLyricsPromptFlow,
     ) { values ->
         val appearance = values[0] as com.sureshsoudararajan.yaazh.core.model.AppearancePreferences
         val buckets = values[1] as LibraryBuckets
@@ -77,6 +83,7 @@ class HomeViewModel @Inject constructor(
         val artists = values[4] as List<Artist>
         val scan = values[5] as ScanProgress
         val batchLyrics = values[6] as LyricsBatchProgress
+        val showLyricsPrompt = values[7] as Boolean
 
         HomeUiState(
             visibleSections = appearance.visibleHomeSections,
@@ -90,6 +97,7 @@ class HomeViewModel @Inject constructor(
             totalSongCount = buckets.totalCount,
             scanProgress = scan,
             lyricsBatchProgress = batchLyrics,
+            showOnlineLyricsPrompt = showLyricsPrompt,
         )
     }.flowOn(dispatchers.default).stateIn(
         scope = viewModelScope,
@@ -110,9 +118,25 @@ class HomeViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            val prefs = preferencesRepository.playbackPreferences.first()
+            if (prefs.fetchLyricsOnline) {
+                lyricsRepository.startBatchFetch()
+            } else {
+                showOnlineLyricsPromptFlow.value = true
+            }
+        }
+    }
+
+    fun confirmOnlineLyricsFetch() {
+        showOnlineLyricsPromptFlow.value = false
+        viewModelScope.launch {
             preferencesRepository.updatePlaybackPreferences { it.copy(fetchLyricsOnline = true) }
             lyricsRepository.startBatchFetch()
         }
+    }
+
+    fun dismissOnlineLyricsPrompt() {
+        showOnlineLyricsPromptFlow.value = false
     }
 
     fun pauseBatchLyricsFetch() = lyricsRepository.pauseBatchFetch()
@@ -125,7 +149,7 @@ class HomeViewModel @Inject constructor(
 
     fun shuffleAll() {
         viewModelScope.launch {
-            val all = uiState.value.recentlyAdded.ifEmpty { uiState.value.favorites }
+            val all = libraryRepository.observeSongs().first()
             if (all.isNotEmpty()) {
                 playbackRepository.playSongs(all.shuffled(), 0)
             }
