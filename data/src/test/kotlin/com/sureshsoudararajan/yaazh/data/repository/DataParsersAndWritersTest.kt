@@ -258,4 +258,82 @@ class DataParsersAndWritersTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `Id3v2TagWriter preserves ID3v2_2 PIC and TXX frames as APIC and TXXX`() {
+        // ID3v2.2 tag with TT2 (title, replaced), TXX (custom, kept -> TXXX), PIC PNG (kept -> APIC)
+        fun frame22(id: String, body: ByteArray): ByteArray =
+            id.toByteArray(Charsets.US_ASCII) + byteArrayOf(
+                ((body.size shr 16) and 0xFF).toByte(),
+                ((body.size shr 8) and 0xFF).toByte(),
+                (body.size and 0xFF).toByte(),
+            ) + body
+
+        val picBody = byteArrayOf(0x00) + "PNG".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x03, 0x00) + byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        val txxBody = byteArrayOf(0x00) + "REPLAYGAIN_TRACK_GAIN\u0000-4.2 dB".toByteArray(Charsets.ISO_8859_1)
+        val tt2Body = byteArrayOf(0x00) + "Old".toByteArray(Charsets.ISO_8859_1)
+        val tagPayload = frame22("TT2", tt2Body) + frame22("TXX", txxBody) + frame22("PIC", picBody)
+        val syncSize = byteArrayOf(
+            ((tagPayload.size shr 21) and 0x7F).toByte(),
+            ((tagPayload.size shr 14) and 0x7F).toByte(),
+            ((tagPayload.size shr 7) and 0x7F).toByte(),
+            (tagPayload.size and 0x7F).toByte(),
+        )
+        val mp3 = "ID3".toByteArray(Charsets.US_ASCII) + byteArrayOf(2, 0, 0) + syncSize + tagPayload + byteArrayOf(0xFF.toByte(), 0xFB.toByte())
+
+        val out = Id3v2TagWriter.rewriteMp3WithId3v2(mp3, sampleEditRequest(title = "New Title"))
+        val outText = String(out, Charsets.ISO_8859_1)
+        assertTrue(outText.contains("New Title"))
+        assertTrue(outText.contains("TXXX"))
+        assertTrue(outText.contains("REPLAYGAIN_TRACK_GAIN"))
+        assertTrue(outText.contains("APIC"))
+        assertTrue(outText.contains("image/png"))
+    }
+
+    @Test
+    fun `Id3v2TagWriter preserves whole-tag unsync and non-zero status flags frames`() {
+        // ID3v2.3 tag with flags=0x80 (whole-tag unsync): frameSize is pre-unsync (7), tagBody has 0xFF 0x00 stuffing (len 18)
+        val decodedCommLen = 7
+        val commUnsynced = byteArrayOf(0x00) + "eng".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x00) + byteArrayOf(0xFF.toByte(), 0x00, 0xAA.toByte())
+        val fHdr = "COMM".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 0, decodedCommLen.toByte(), 0x40, 0x00)
+        val tagBody = fHdr + commUnsynced
+        val syncSize = byteArrayOf(0, 0, ((tagBody.size shr 7) and 0x7F).toByte(), (tagBody.size and 0x7F).toByte())
+        val mp3 = "ID3".toByteArray(Charsets.US_ASCII) + byteArrayOf(3, 0, 0x80.toByte()) + syncSize + tagBody + byteArrayOf(0xFF.toByte(), 0xFB.toByte())
+
+        val out = Id3v2TagWriter.rewriteMp3WithId3v2(mp3, sampleEditRequest(title = "Keep Comm"))
+        val outText = String(out, Charsets.ISO_8859_1)
+        assertTrue(outText.contains("COMM"))
+        // Verify 0xFF 0x00 unsync stuffing was decoded back to 0xFF 0xAA
+        assertTrue(out.toList().windowed(2).any { it[0] == 0xFF.toByte() && it[1] == 0xAA.toByte() })
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `Id3v2TagWriter rejects compressed or encrypted preserved frames instead of silently dropping them`() {
+        val txxxBody = byteArrayOf(0x00) + "KEY\u0000VAL".toByteArray(Charsets.ISO_8859_1)
+        val encFrame = "TXXX".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 0, txxxBody.size.toByte(), 0x00, 0x40) + txxxBody
+        val syncSize = byteArrayOf(0, 0, 0, encFrame.size.toByte())
+        val mp3 = "ID3".toByteArray(Charsets.US_ASCII) + byteArrayOf(3, 0, 0) + syncSize + encFrame + byteArrayOf(0xFF.toByte(), 0xFB.toByte())
+        Id3v2TagWriter.rewriteMp3WithId3v2(mp3, sampleEditRequest(title = "Should Fail"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `FlacTagWriter rejects oversized artwork exceeding 24-bit FLAC metadata block limit`() {
+        val dummyFlac = byteArrayOf(
+            'f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte(),
+            0x80.toByte(), 0, 0, 4,
+            1, 2, 3, 4,
+            0xFF.toByte(), 0xF8.toByte(),
+        )
+        // 16 MiB artwork causes encodePictureBlock (> 0xFFFFFF) to exceed 24-bit length limit
+        val hugeArt = ByteArray(16 * 1024 * 1024)
+        FlacTagWriter.rewriteFlacVorbisComments(
+            dummyFlac,
+            sampleEditRequest(title = "Too Big", newArtworkBytes = hugeArt),
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `FlacTagWriter throws on non-FLAC header instead of returning unchanged bytes`() {
+        FlacTagWriter.rewriteFlacVorbisComments("RIFF0000".toByteArray(), sampleEditRequest())
+    }
 }

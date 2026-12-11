@@ -428,8 +428,39 @@ private class ByteArrayInputStreamPrefix(
  * while preserving existing unedited frames (e.g. APIC, TXXX, COMM) and the MPEG audio stream.
  */
 object Id3v2TagWriter {
+    private const val MAX_SYNC_SAFE_SIZE = 0x0FFFFFFF
+
     private val REPLACED_FRAME_IDS = setOf(
         "TIT2", "TPE1", "TALB", "TPE2", "TCON", "TDRC", "TYER", "TRCK", "TPOS", "TCOM",
+    )
+
+    private val REPLACED_V22_IDS = setOf(
+        "TT2", "TP1", "TAL", "TP2", "TCO", "TYE", "TRK", "TPA", "TCM",
+    )
+
+    private val V22_TO_V24_TEXT_OR_STANDARD_IDS = mapOf(
+        "TXX" to "TXXX",
+        "COM" to "COMM",
+        "ULT" to "USLT",
+        "TCR" to "TCOP",
+        "TEN" to "TENC",
+        "TPB" to "TPUB",
+        "TXT" to "TEXT",
+        "TLA" to "TLAN",
+        "TLE" to "TLEN",
+        "TMT" to "TMED",
+        "TOR" to "TDOR",
+        "TSS" to "TSSE",
+        "WXX" to "WXXX",
+        "WCM" to "WCOM",
+        "WCP" to "WCOP",
+        "WOA" to "WOAF",
+        "WAR" to "WOAR",
+        "WAS" to "WOAS",
+        "WPB" to "WPUB",
+        "POP" to "POPM",
+        "CNT" to "PCNT",
+        "UFI" to "UFID",
     )
 
     fun rewriteMp3WithId3v2(mp3Bytes: ByteArray, req: MetadataEditRequest): ByteArray {
@@ -438,6 +469,9 @@ object Id3v2TagWriter {
         val frames = ByteArrayOutputStream()
 
         fun writeFrame(id: String, body: ByteArray) {
+            require(body.size <= MAX_SYNC_SAFE_SIZE) {
+                "ID3v2 frame '$id' exceeds 256 MB format limit."
+            }
             frames.write(id.toByteArray(Charsets.US_ASCII))
             frames.write(toSyncSafeInt(body.size))
             frames.write(0)
@@ -489,6 +523,9 @@ object Id3v2TagWriter {
         }
 
         val frameBytes = frames.toByteArray()
+        require(frameBytes.size <= MAX_SYNC_SAFE_SIZE) {
+            "Combined ID3v2 tag exceeds 256 MB format limit."
+        }
         val out = ByteArrayOutputStream(10 + frameBytes.size + (mp3Bytes.size - audioOffset))
         out.write("ID3".toByteArray(Charsets.US_ASCII))
         out.write(4) // v2.4
@@ -503,25 +540,39 @@ object Id3v2TagWriter {
     private fun extractPreservedFrames(bytes: ByteArray, req: MetadataEditRequest): List<Pair<String, ByteArray>> {
         if (!hasId3Header(bytes)) return emptyList()
         val majorVersion = bytes[3].toInt() and 0xFF
-        if (majorVersion != 3 && majorVersion != 4) return emptyList()
         val flags = bytes[5].toInt() and 0xFF
-        if ((flags and 0x80) != 0) return emptyList() // Skip whole-tag unsynced streams
+        val rawTagSize = readSyncSafeInt(bytes, 6)
+        val rawTagEnd = (10 + rawTagSize).coerceAtMost(bytes.size)
+        val wholeTagUnsync = (flags and 0x80) != 0
 
-        val tagSize = readSyncSafeInt(bytes, 6)
-        val tagEnd = (10 + tagSize).coerceAtMost(bytes.size)
-        var pos = 10
+        if (majorVersion != 2 && majorVersion != 3 && majorVersion != 4) {
+            throw IllegalArgumentException("Unsupported ID3v2.$majorVersion header version.")
+        }
+
+        val tagData: ByteArray
+        var pos: Int
+        val tagEnd: Int
+        if (wholeTagUnsync && majorVersion <= 3) {
+            tagData = decodeUnsync(bytes, 10, rawTagEnd)
+            pos = 0
+            tagEnd = tagData.size
+        } else {
+            tagData = bytes
+            pos = 10
+            tagEnd = rawTagEnd
+        }
 
         // Skip extended header if present (v2.3 size excludes the 4 size bytes; v2.4 includes them)
-        if ((flags and 0x40) != 0 && pos + 4 <= tagEnd) {
+        if ((flags and 0x40) != 0 && majorVersion >= 3 && pos + 4 <= tagEnd) {
             val extSize = if (majorVersion == 4) {
-                readSyncSafeInt(bytes, pos)
+                readSyncSafeInt(tagData, pos)
             } else {
-                4 + readBigEndianInt(bytes, pos)
+                4 + readBigEndianInt(tagData, pos)
             }
             if (extSize > 0 && pos + extSize <= tagEnd) {
                 pos += extSize
             } else {
-                return emptyList()
+                throw IllegalArgumentException("Corrupted ID3v2 extended header.")
             }
         }
 
@@ -529,31 +580,139 @@ object Id3v2TagWriter {
         val replaceLyrics = req.lyrics != null
         val preserved = mutableListOf<Pair<String, ByteArray>>()
 
+        if (majorVersion == 2) {
+            while (pos + 6 <= tagEnd) {
+                if (tagData[pos] == 0.toByte()) break
+                val id22 = String(tagData, pos, 3, Charsets.US_ASCII)
+                if (!id22.all { it in 'A'..'Z' || it in '0'..'9' }) break
+                val frameSize = ((tagData[pos + 3].toInt() and 0xFF) shl 16) or
+                    ((tagData[pos + 4].toInt() and 0xFF) shl 8) or
+                    (tagData[pos + 5].toInt() and 0xFF)
+                pos += 6
+                if (frameSize <= 0 || pos + frameSize > tagEnd) break
+
+                val body = tagData.copyOfRange(pos, pos + frameSize)
+                pos += frameSize
+
+                val shouldDrop = id22 in REPLACED_V22_IDS ||
+                    (id22 == "ULT" && replaceLyrics) ||
+                    (id22 == "PIC" && replaceArt)
+                if (shouldDrop) continue
+
+                if (id22 == "PIC") {
+                    convertV22PicToV24Apic(body)?.let { apic ->
+                        preserved += "APIC" to apic
+                    }
+                } else {
+                    val mappedId = V22_TO_V24_TEXT_OR_STANDARD_IDS[id22]
+                    if (mappedId != null) {
+                        preserved += mappedId to body
+                    }
+                }
+            }
+            return preserved
+        }
+
         while (pos + 10 <= tagEnd) {
-            if (bytes[pos] == 0.toByte()) break
-            val frameId = String(bytes, pos, 4, Charsets.US_ASCII)
+            if (tagData[pos] == 0.toByte()) break
+            val frameId = String(tagData, pos, 4, Charsets.US_ASCII)
             if (!frameId.all { it in 'A'..'Z' || it in '0'..'9' }) break
 
             val frameSize = if (majorVersion == 4) {
-                readSyncSafeInt(bytes, pos + 4)
+                readSyncSafeInt(tagData, pos + 4)
             } else {
-                readBigEndianInt(bytes, pos + 4)
+                readBigEndianInt(tagData, pos + 4)
             }
-            val frameFlags0 = bytes[pos + 8].toInt() and 0xFF
-            val frameFlags1 = bytes[pos + 9].toInt() and 0xFF
+            val frameFlags1 = tagData[pos + 9].toInt() and 0xFF
             pos += 10
             if (frameSize <= 0 || pos + frameSize > tagEnd) break
 
-            val hasNonZeroFlags = frameFlags0 != 0 || frameFlags1 != 0
             val shouldDrop = frameId in REPLACED_FRAME_IDS ||
                 (frameId == "USLT" && replaceLyrics) ||
                 (frameId == "APIC" && replaceArt)
-            if (!shouldDrop && !hasNonZeroFlags) {
-                preserved += frameId to bytes.copyOfRange(pos, pos + frameSize)
-            }
+            val rawBody = tagData.copyOfRange(pos, pos + frameSize)
             pos += frameSize
+            if (shouldDrop) continue
+
+            val decodedBody = decodeFrameFormatFlags(majorVersion, frameId, frameFlags1, rawBody, wholeTagUnsync)
+            preserved += frameId to decodedBody
         }
         return preserved
+    }
+
+    private fun decodeFrameFormatFlags(
+        majorVersion: Int,
+        frameId: String,
+        flags1: Int,
+        rawBody: ByteArray,
+        wholeTagUnsync: Boolean,
+    ): ByteArray {
+        var body = rawBody
+        var offset = 0
+        if (majorVersion == 3) {
+            if ((flags1 and 0x80) != 0 || (flags1 and 0x40) != 0) {
+                throw IllegalArgumentException("Compressed or encrypted ID3v2.3 frame '$frameId' is not supported for rewrite.")
+            }
+            if ((flags1 and 0x20) != 0) {
+                // Skip 1-byte grouping identity before frame payload.
+                if (offset + 1 > body.size) return body
+                offset += 1
+            }
+            return if (offset > 0) body.copyOfRange(offset, body.size) else body
+        }
+
+        // ID3v2.4 format flags byte
+        if ((flags1 and 0x08) != 0 || (flags1 and 0x04) != 0) {
+            throw IllegalArgumentException("Compressed or encrypted ID3v2.4 frame '$frameId' is not supported for rewrite.")
+        }
+        if ((flags1 and 0x40) != 0 && offset + 1 <= body.size) {
+            offset += 1 // Group identifier
+        }
+        if ((flags1 and 0x01) != 0 && offset + 4 <= body.size) {
+            offset += 4 // Data length indicator
+        }
+        if (offset > 0) {
+            body = body.copyOfRange(offset, body.size)
+        }
+        if (wholeTagUnsync || (flags1 and 0x02) != 0) {
+            body = decodeUnsync(body, 0, body.size)
+        }
+        return body
+    }
+
+    private fun convertV22PicToV24Apic(picBody: ByteArray): ByteArray? {
+        // PIC layout: [textEncoding(1), imageFormat(3), pictureType(1), description(null-terminated), data...]
+        if (picBody.size < 6) return null
+        val encoding = picBody[0]
+        val imgType = String(picBody, 1, 3, Charsets.US_ASCII).uppercase()
+        val mime = when (imgType) {
+            "PNG" -> "image/png"
+            "JPG", "JPE" -> "image/jpeg"
+            "GIF" -> "image/gif"
+            "-->" -> "-->"
+            else -> "image/jpeg"
+        }
+        val out = ByteArrayOutputStream(picBody.size + mime.length)
+        out.write(encoding.toInt() and 0xFF)
+        out.write(mime.toByteArray(Charsets.US_ASCII))
+        out.write(0)
+        out.write(picBody, 4, picBody.size - 4)
+        return out.toByteArray()
+    }
+
+    private fun decodeUnsync(src: ByteArray, start: Int, end: Int): ByteArray {
+        val out = ByteArrayOutputStream((end - start).coerceAtLeast(0))
+        var i = start
+        while (i < end) {
+            val b = src[i]
+            out.write(b.toInt() and 0xFF)
+            if (b == 0xFF.toByte() && i + 1 < end && src[i + 1] == 0x00.toByte()) {
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+        return out.toByteArray()
     }
 
     internal fun hasId3Header(bytes: ByteArray): Boolean =
@@ -625,27 +784,29 @@ internal fun detectImageMimeType(bytes: ByteArray): String = when {
  * (e.g. REPLAYGAIN_*, ISRC), and audio frames cleanly.
  */
 object FlacTagWriter {
+    internal const val MAX_FLAC_METADATA_BLOCK_SIZE = 0xFFFFFF // 16 MiB - 1 (24-bit unsigned length)
+
     private val REPLACED_VORBIS_KEYS = setOf(
         "TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "GENRE", "DATE", "YEAR",
         "TRACKNUMBER", "DISCNUMBER", "COMPOSER",
     )
 
     fun rewriteFlacVorbisComments(flacBytes: ByteArray, req: MetadataEditRequest): ByteArray {
-        if (flacBytes.size < 8 ||
-            flacBytes[0] != 'f'.code.toByte() ||
-            flacBytes[1] != 'L'.code.toByte() ||
-            flacBytes[2] != 'a'.code.toByte() ||
-            flacBytes[3] != 'C'.code.toByte()
-        ) {
-            return flacBytes
-        }
+        require(
+            flacBytes.size >= 8 &&
+                flacBytes[0] == 'f'.code.toByte() &&
+                flacBytes[1] == 'L'.code.toByte() &&
+                flacBytes[2] == 'a'.code.toByte() &&
+                flacBytes[3] == 'C'.code.toByte(),
+        ) { "Unsupported or invalid FLAC file header." }
 
         val preservedBlocks = mutableListOf<Pair<Int, ByteArray>>()
         var existingVorbisBlock: ByteArray? = null
         val replacePicture = req.removeArtwork || (req.newArtworkBytes != null && req.newArtworkBytes!!.isNotEmpty())
         var offset = 4
         var isLast = false
-        while (!isLast && offset + 4 <= flacBytes.size) {
+        while (!isLast) {
+            require(offset + 4 <= flacBytes.size) { "Corrupted or truncated FLAC metadata header." }
             val header = flacBytes[offset].toInt() and 0xFF
             isLast = (header and 0x80) != 0
             val blockType = header and 0x7F
@@ -653,7 +814,7 @@ object FlacTagWriter {
                 ((flacBytes[offset + 2].toInt() and 0xFF) shl 8) or
                 (flacBytes[offset + 3].toInt() and 0xFF)
             offset += 4
-            if (offset + length > flacBytes.size) return flacBytes
+            require(offset + length <= flacBytes.size) { "Corrupted or truncated FLAC metadata payload." }
             val payload = flacBytes.copyOfRange(offset, offset + length)
             offset += length
             if (blockType == 4) {
@@ -693,6 +854,11 @@ object FlacTagWriter {
 
         val out = ByteArrayOutputStream(flacBytes.size + 4096)
         out.write("fLaC".toByteArray(Charsets.US_ASCII))
+        preservedBlocks.forEach { (type, payload) ->
+            require(payload.size <= MAX_FLAC_METADATA_BLOCK_SIZE) {
+                "FLAC metadata block (type $type) exceeds 16 MB limit (${payload.size} bytes). Use a smaller cover image."
+            }
+        }
         preservedBlocks.forEachIndexed { idx, (type, payload) ->
             val lastFlag = if (idx == preservedBlocks.lastIndex) 0x80 else 0x00
             out.write(lastFlag or (type and 0x7F))
