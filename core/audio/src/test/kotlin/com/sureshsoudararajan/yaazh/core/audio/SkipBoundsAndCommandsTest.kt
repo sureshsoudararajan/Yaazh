@@ -4,6 +4,8 @@ import androidx.media3.common.Player
 import com.sureshsoudararajan.yaazh.core.model.RepeatMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -237,5 +239,36 @@ class SkipBoundsAndCommandsTest {
                 hasNextInTimeline = true,
             ),
         )
+    }
+
+    @Test
+    fun `SessionValueCache reuses built command snapshot across unchanged inputs`() {
+        var buildCount = 0
+        val cache = SessionValueCache<Set<Int>, Set<Int>> { base, canPrev, canNext ->
+            buildCount++
+            filterSessionCommandIds(base, canPrev, canNext)
+        }
+        val base1 = setOf(
+            Player.COMMAND_PLAY_PAUSE,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_NEXT,
+        )
+        val base1Copy = setOf(
+            Player.COMMAND_PLAY_PAUSE,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_NEXT,
+        )
+
+        val first = cache.resolve(base1, canSkipPrevious = false, canSkipNext = true)
+        val second = cache.resolve(base1Copy, canSkipPrevious = false, canSkipNext = true)
+        assertSame(first, second)
+        assertEquals(1, buildCount)
+        assertFalse(first.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+        assertTrue(first.contains(Player.COMMAND_SEEK_TO_NEXT))
+
+        val changed = cache.resolve(base1, canSkipPrevious = true, canSkipNext = true)
+        assertNotSame(first, changed)
+        assertEquals(2, buildCount)
+        assertTrue(changed.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
     }
 }
