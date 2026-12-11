@@ -13,6 +13,8 @@ import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongWithStatsRow
 import kotlinx.coroutines.flow.Flow
 
+private const val SQL_BATCH_SIZE = 500
+
 @Dao
 interface SongDao {
     @Query(
@@ -168,7 +170,12 @@ interface SongDao {
                COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
         FROM songs
         LEFT JOIN song_stats ON songs.id = song_stats.song_id
-        WHERE LOWER(songs.file_path) LIKE '%/download/%' OR LOWER(songs.file_path) LIKE '%/downloads/%'
+        WHERE LOWER(songs.file_path) LIKE '%/download/%'
+           OR LOWER(songs.file_path) LIKE '%/downloads/%'
+           OR LOWER(songs.file_path) LIKE '%!%2fdownload!%2f%' ESCAPE '!'
+           OR LOWER(songs.file_path) LIKE '%!%2fdownloads!%2f%' ESCAPE '!'
+           OR LOWER(songs.file_path) LIKE '%!%3adownload!%2f%' ESCAPE '!'
+           OR LOWER(songs.file_path) LIKE '%!%3adownloads!%2f%' ESCAPE '!'
         ORDER BY songs.date_added_sec DESC
         """
     )
@@ -404,16 +411,41 @@ interface SongDao {
     suspend fun toggleFavorite(songId: Long)
 
     @Query("UPDATE songs SET is_favorite = :favorite WHERE id IN (:songIds)")
-    suspend fun setFavorite(songIds: List<Long>, favorite: Boolean)
+    suspend fun setFavoriteChunk(songIds: List<Long>, favorite: Boolean)
+
+    @Transaction
+    suspend fun setFavorite(songIds: List<Long>, favorite: Boolean) {
+        if (songIds.isEmpty()) return
+        songIds.chunked(SQL_BATCH_SIZE).forEach { setFavoriteChunk(it, favorite) }
+    }
 
     @Query("UPDATE songs SET rating = :rating WHERE id = :songId")
     suspend fun setRating(songId: Long, rating: Int)
 
     @Query("DELETE FROM songs WHERE id IN (:songIds)")
-    suspend fun deleteByIds(songIds: List<Long>): Int
+    suspend fun deleteByIdsChunk(songIds: List<Long>): Int
 
-    @Query("DELETE FROM songs WHERE content_uri NOT IN (:validUris)")
-    suspend fun deleteMissingByUris(validUris: List<String>): Int
+    @Transaction
+    suspend fun deleteByIds(songIds: List<Long>): Int {
+        if (songIds.isEmpty()) return 0
+        return songIds.chunked(SQL_BATCH_SIZE).sumOf { deleteByIdsChunk(it) }
+    }
+
+    @Transaction
+    suspend fun deleteMissingByUris(validUris: List<String>): Int {
+        if (validUris.isEmpty()) {
+            val all = getAllSnapshot()
+            clearAll()
+            return all.size
+        }
+        val validSet = validUris.toHashSet()
+        val missingIds = getAllSnapshot()
+            .asSequence()
+            .filter { it.contentUri !in validSet }
+            .map { it.id }
+            .toList()
+        return deleteByIds(missingIds)
+    }
 
     @Query("DELETE FROM songs")
     suspend fun clearAll()
