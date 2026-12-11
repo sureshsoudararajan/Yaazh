@@ -2,6 +2,8 @@ package com.sureshsoudararajan.yaazh.feature.library
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -104,6 +107,7 @@ import com.sureshsoudararajan.yaazh.core.model.ListDensity
 import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.model.SortOrder
+import java.io.File
 import com.sureshsoudararajan.yaazh.core.ui.components.EmptyStateCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhArtwork
 import com.sureshsoudararajan.yaazh.core.ui.theme.LocalAppearancePreferences
@@ -186,9 +190,18 @@ fun LibraryRoute(
 
     LaunchedEffect(state.pendingDeleteRequest) {
         val pending = state.pendingDeleteRequest ?: return@LaunchedEffect
-        val sender = pending.intentSender as? IntentSender ?: return@LaunchedEffect
+        val sender = pending.intentSender as? IntentSender ?: run {
+            viewModel.consumePendingDeleteRequest()
+            return@LaunchedEffect
+        }
         activeDeleteSongIds = pending.songIds.toLongArray()
-        deleteConfirmationLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        viewModel.consumePendingDeleteRequest()
+        runCatching {
+            deleteConfirmationLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }.onFailure {
+            activeDeleteSongIds = longArrayOf()
+            viewModel.reportMessage("Could not launch system deletion prompt.")
+        }
     }
 
     LaunchedEffect(state.actionMessage) {
@@ -456,14 +469,7 @@ fun LibraryRoute(
                             renameInput = song.fileName.ifBlank { song.title }
                         },
                         onDelete = { pendingDeleteSongIds = longArrayOf(it.id) },
-                        onShare = { song ->
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = song.mimeType.ifBlank { "audio/*" }
-                                putExtra(Intent.EXTRA_STREAM, song.contentUri.toUri())
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share ${song.title}"))
-                        },
+                        onShare = { song -> shareSongFile(context, song, viewModel::reportMessage) },
                     )
                 }
 
@@ -525,14 +531,7 @@ fun LibraryRoute(
                                     renameInput = song.fileName.ifBlank { song.title }
                                 },
                                 onDelete = { pendingDeleteSongIds = longArrayOf(song.id) },
-                                onShare = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = song.mimeType.ifBlank { "audio/*" }
-                                        putExtra(Intent.EXTRA_STREAM, song.contentUri.toUri())
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${song.title}"))
-                                },
+                                onShare = { shareSongFile(context, song, viewModel::reportMessage) },
                             )
                         }
                     }
@@ -692,14 +691,7 @@ fun LibraryRoute(
                                     renameInput = song.fileName.ifBlank { song.title }
                                 },
                                 onDelete = { pendingDeleteSongIds = longArrayOf(it.id) },
-                                onShare = { song ->
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = song.mimeType.ifBlank { "audio/*" }
-                                        putExtra(Intent.EXTRA_STREAM, song.contentUri.toUri())
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${song.title}"))
-                                },
+                                onShare = { song -> shareSongFile(context, song, viewModel::reportMessage) },
                             )
                         }
                     }
@@ -1104,4 +1096,44 @@ private fun SongRow(
             }
         },
     )
+}
+
+private fun shareSongFile(
+    context: Context,
+    song: Song,
+    onError: (String) -> Unit,
+) {
+    val shareUri = when {
+        song.contentUri.startsWith("content://") -> song.contentUri.toUri()
+        else -> {
+            val localPath = when {
+                song.filePath.startsWith("/") -> song.filePath
+                song.contentUri.startsWith("file://") -> Uri.parse(song.contentUri).path
+                else -> null
+            }
+            val file = localPath?.let(::File)?.takeIf { it.exists() && it.isFile }
+            if (file != null) {
+                runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }.getOrNull()
+            } else {
+                null
+            }
+        }
+    }
+    if (shareUri == null) {
+        onError("Cannot share this audio file")
+        return
+    }
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = song.mimeType.ifBlank { "audio/*" }
+        putExtra(Intent.EXTRA_STREAM, shareUri)
+        clipData = ClipData.newRawUri(song.title, shareUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(shareIntent, "Share ${song.title}"))
+    }.onFailure {
+        onError("No app available to share this audio file")
+    }
 }

@@ -357,6 +357,14 @@ class LibraryViewModel @Inject constructor(
         onlyWithLyrics.update { !it }
     }
 
+    fun consumePendingDeleteRequest() {
+        pendingDeleteRequest.value = null
+    }
+
+    fun reportMessage(message: String) {
+        actionMessage.value = message
+    }
+
     fun clearActionMessage() {
         actionMessage.value = null
     }
