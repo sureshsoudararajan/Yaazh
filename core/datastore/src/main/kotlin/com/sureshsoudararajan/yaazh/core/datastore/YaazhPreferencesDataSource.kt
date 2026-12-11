@@ -66,7 +66,9 @@ class YaazhPreferencesDataSource @Inject constructor(
     @ApplicationContext context: Context,
     private val dataStore: DataStore<Preferences>,
 ) {
-    private val positionPrefs = context.getSharedPreferences("yaazh_playback_position", Context.MODE_PRIVATE)
+    private val positionPrefs by lazy {
+        context.getSharedPreferences("yaazh_playback_position", Context.MODE_PRIVATE)
+    }
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
