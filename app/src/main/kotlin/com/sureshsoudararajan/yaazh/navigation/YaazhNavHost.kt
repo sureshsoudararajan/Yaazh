@@ -47,8 +47,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.sureshsoudararajan.yaazh.core.model.Album
+import com.sureshsoudararajan.yaazh.core.model.Artist
 import com.sureshsoudararajan.yaazh.core.model.LibraryCategory
 import com.sureshsoudararajan.yaazh.core.model.PlaybackState
+import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.ui.components.MiniPlayerBar
 import com.sureshsoudararajan.yaazh.core.ui.theme.LocalAppearancePreferences
 import com.sureshsoudararajan.yaazh.feature.equalizer.EqualizerRoute
@@ -134,6 +137,21 @@ fun YaazhAppShell(
         navController.navigate(route) { launchSingleTop = true }
     }
 
+    fun openAlbum(album: Album) {
+        libraryViewModel.openAlbumFromHome(album)
+        navigateTopLevel(TopLevelDestination.LIBRARY)
+    }
+
+    fun openArtist(artist: Artist) {
+        libraryViewModel.openArtistFromHome(artist)
+        navigateTopLevel(TopLevelDestination.LIBRARY)
+    }
+
+    fun openPlaylist(playlist: Playlist) {
+        playlistViewModel.openPlaylist(playlist.id)
+        navigateTopLevel(TopLevelDestination.PLAYLISTS)
+    }
+
     LaunchedEffect(pendingShortcut) {
         when (pendingShortcut) {
             ShortcutDestination.SEARCH -> {
@@ -194,18 +212,9 @@ fun YaazhAppShell(
                     onOpenSearch = { navigateSingleTop(YaazhRoutes.SEARCH) },
                     onOpenLibrary = { navigateTopLevel(TopLevelDestination.LIBRARY) },
                     onOpenEqualizer = { navigateSingleTop(YaazhRoutes.EQUALIZER) },
-                    onOpenAlbum = { album ->
-                        libraryViewModel.openAlbumFromHome(album)
-                        navigateTopLevel(TopLevelDestination.LIBRARY)
-                    },
-                    onOpenArtist = { artist ->
-                        libraryViewModel.openArtistFromHome(artist)
-                        navigateTopLevel(TopLevelDestination.LIBRARY)
-                    },
-                    onOpenPlaylist = { playlist ->
-                        playlistViewModel.openPlaylist(playlist.id)
-                        navigateTopLevel(TopLevelDestination.PLAYLISTS)
-                    },
+                    onOpenAlbum = ::openAlbum,
+                    onOpenArtist = ::openArtist,
+                    onOpenPlaylist = ::openPlaylist,
                 )
             }
             composable(TopLevelDestination.LIBRARY.route) {
@@ -220,7 +229,12 @@ fun YaazhAppShell(
                 )
             }
             composable(YaazhRoutes.SEARCH) {
-                SearchRoute(onBack = { navController.popBackStack() })
+                SearchRoute(
+                    onBack = { navController.popBackStack() },
+                    onOpenAlbum = ::openAlbum,
+                    onOpenArtist = ::openArtist,
+                    onOpenPlaylist = ::openPlaylist,
+                )
             }
             composable(TopLevelDestination.PLAYLISTS.route) {
                 PlaylistRoute(

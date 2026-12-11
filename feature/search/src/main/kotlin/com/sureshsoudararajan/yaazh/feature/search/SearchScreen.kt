@@ -47,6 +47,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.common.Formatters
+import com.sureshsoudararajan.yaazh.core.model.Album
+import com.sureshsoudararajan.yaazh.core.model.Artist
+import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.ui.components.EmptyStateCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhArtwork
 
@@ -55,6 +58,9 @@ import com.sureshsoudararajan.yaazh.core.ui.components.YaazhArtwork
 fun SearchRoute(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    onOpenAlbum: (Album) -> Unit = {},
+    onOpenArtist: (Artist) -> Unit = {},
+    onOpenPlaylist: (Playlist) -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -218,6 +224,10 @@ fun SearchRoute(
                             }
                             items(state.results.albums, key = { "album_${it.id}" }) { album ->
                                 ListItem(
+                                    modifier = Modifier.clickable {
+                                        viewModel.submitQuery(state.query)
+                                        onOpenAlbum(album)
+                                    },
                                     leadingContent = { YaazhArtwork(album.artworkUri, album.name, size = 44.dp) },
                                     headlineContent = { Text(album.name) },
                                     supportingContent = { Text("${album.artist} • ${album.songCount} songs") },
@@ -235,6 +245,10 @@ fun SearchRoute(
                             }
                             items(state.results.artists, key = { "artist_${it.id}" }) { artist ->
                                 ListItem(
+                                    modifier = Modifier.clickable {
+                                        viewModel.submitQuery(state.query)
+                                        onOpenArtist(artist)
+                                    },
                                     leadingContent = { YaazhArtwork(artist.artworkUri, artist.name, size = 44.dp) },
                                     headlineContent = { Text(artist.name) },
                                     supportingContent = { Text("${artist.songCount} songs") },
@@ -252,6 +266,10 @@ fun SearchRoute(
                             }
                             items(state.results.playlists, key = { "pl_${it.id}" }) { pl ->
                                 ListItem(
+                                    modifier = Modifier.clickable {
+                                        viewModel.submitQuery(state.query)
+                                        onOpenPlaylist(pl)
+                                    },
                                     headlineContent = { Text(pl.name) },
                                     supportingContent = { Text("${pl.songCount} songs") },
                                 )
