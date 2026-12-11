@@ -135,17 +135,21 @@ fun LibraryRoute(
             ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED,
         )
     }
-    var hasAllFilesAccess by remember {
+    var hasAllFilesAccess by remember(state.supportsAllFilesAccess) {
         mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager(),
+            !state.supportsAllFilesAccess ||
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                Environment.isExternalStorageManager(),
         )
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, state.supportsAllFilesAccess) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasPermission = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
-                hasAllFilesAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+                hasAllFilesAccess = !state.supportsAllFilesAccess ||
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                    Environment.isExternalStorageManager()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -372,7 +376,7 @@ fun LibraryRoute(
                         }
                     }
                 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
+            } else if (state.supportsAllFilesAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()

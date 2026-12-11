@@ -12,6 +12,7 @@ import com.sureshsoudararajan.yaazh.core.model.ScanProgress
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.model.SortOrder
 import com.sureshsoudararajan.yaazh.core.common.AppResult
+import com.sureshsoudararajan.yaazh.core.common.DistributionCapabilities
 import com.sureshsoudararajan.yaazh.domain.repository.DeleteSongsResult
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
@@ -64,6 +65,7 @@ data class LibraryUiState(
     val excludedFolders: Set<String> = emptySet(),
     val songIdsWithLyrics: Set<Long> = emptySet(),
     val onlyWithLyrics: Boolean = false,
+    val supportsAllFilesAccess: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -74,6 +76,7 @@ class LibraryViewModel @Inject constructor(
     private val playbackRepository: PlaybackRepository,
     private val playlistRepository: PlaylistRepository,
     private val preferencesRepository: PreferencesRepository,
+    private val distributionCapabilities: DistributionCapabilities,
 ) : ViewModel() {
 
     private val selectedCategory = MutableStateFlow(LibraryCategory.ALL_SONGS)
@@ -192,6 +195,7 @@ class LibraryViewModel @Inject constructor(
             excludedFolders = extras.excluded,
             songIdsWithLyrics = extras.songIdsWithLyrics,
             onlyWithLyrics = extras.onlyWithLyrics,
+            supportsAllFilesAccess = distributionCapabilities.supportsAllFilesAccess,
         )
     }.stateIn(
         scope = viewModelScope,

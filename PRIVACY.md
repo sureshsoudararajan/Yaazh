@@ -18,7 +18,7 @@ Yaazh is an open-source, offline-first local music player. Your privacy is funda
 
 ## 3. Permissions Used
 - `READ_MEDIA_AUDIO` (Android 13+) / `READ_EXTERNAL_STORAGE` (Android 8–12): Used solely to scan and play local audio files on your device.
-- Storage Access Framework (SAF) folder permissions & optional `MANAGE_EXTERNAL_STORAGE` (All Files Access): Used only for folders you select or to rename, delete, and edit metadata/lyrics on local audio files when you request those actions.
+- Storage Access Framework (SAF) folder permissions (and optional `MANAGE_EXTERNAL_STORAGE` / All Files Access in the GitHub `full` flavor only; omitted in the `fdroid` flavor): Used only for folders you select or to rename, delete, and edit metadata/lyrics on local audio files when you request those actions.
 - `POST_NOTIFICATIONS` (Android 13+): Used solely to display media playback controls and artwork in the notification shade and lock screen.
 - `BLUETOOTH_CONNECT` & `BLUETOOTH_SCAN` (`neverForLocation`, Android 12+ Nearby Devices): Used solely to detect and route playback controls with paired Bluetooth headphones and speakers.
 - `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK`: Used solely to keep audio playing reliably in the background and when the screen is locked.

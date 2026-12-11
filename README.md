@@ -23,7 +23,7 @@ Yaazh is a 16-module Jetpack Compose music player designed for local audio libra
 - **Offline Audio Engine:** Native FFmpeg binaries (`libavformat`, `libavcodec`, `libswresample`, `libavutil`) are compiled under **LGPL-2.1-or-later** with `--disable-network`, `--disable-encoders`, and `--disable-muxers` ([docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)).
 - **Opt-In Online Lyrics Only (`INTERNET`):** Used strictly when **Fetch Lyrics Online (LRCLIB)** is enabled in Settings or when you tap **Get Lyrics** / **Fetch Lyrics** / search lyrics manually. Sends cleaned `track_name`, optional `artist_name`/`album_name`, and `duration` directly to `lrclib.net`.
 - **Nearby Devices (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`):** Requested with `android:usesPermissionFlags="neverForLocation"` on Android 12+ strictly to detect and route playback with paired Bluetooth headphones and speakers.
-- **Scoped Local Storage & Notifications:** Requests `READ_MEDIA_AUDIO` (or `READ_EXTERNAL_STORAGE` on API ≤ 32) for library discovery, optional `MANAGE_EXTERNAL_STORAGE` / SAF for direct tag editing and file operations, and `POST_NOTIFICATIONS` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK` for lock-screen and notification media controls.
+- **Scoped Local Storage & Notifications:** Requests `READ_MEDIA_AUDIO` (or `READ_EXTERNAL_STORAGE` on API ≤ 32) for library discovery, SAF folder grants for file/tag modifications (with optional `MANAGE_EXTERNAL_STORAGE` in the GitHub `full` flavor only; omitted from the `fdroid` flavor), and `POST_NOTIFICATIONS` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK` for lock-screen and notification media controls.
 
 ---
 

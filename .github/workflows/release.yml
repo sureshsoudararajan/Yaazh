@@ -117,8 +117,8 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease -PenableAbiSplits=true --no-daemon --max-workers=2
-          rm -rf app/build/outputs/apk/debug
-          ./gradlew :app:assembleDebug --no-daemon --max-workers=2
+          rm -rf app/build/outputs/apk/fdroid/debug app/build/outputs/apk/full/debug
+          ./gradlew :app:assembleFullDebug --no-daemon --max-workers=2
 
       - name: Verify APK signatures and prepare release assets
         env:
@@ -134,7 +134,7 @@ jobs:
           fi
 
           shopt -s nullglob
-          release_apks=(app/build/outputs/apk/release/*.apk)
+          release_apks=(app/build/outputs/apk/*/release/*.apk)
           if [ "${#release_apks[@]}" -eq 0 ]; then
             echo "ERROR: No release APKs generated." >&2
             exit 1
@@ -151,24 +151,27 @@ jobs:
             cp -f "$apk" "dist/yaazh-${TAG}-${arch}.apk"
           done
 
-          debug_apk="app/build/outputs/apk/debug/app-debug.apk"
+          debug_apk="app/build/outputs/apk/full/debug/app-full-debug.apk"
           if [ ! -f "$debug_apk" ]; then
-            echo "ERROR: Expected single debug APK at $debug_apk" >&2
+            echo "ERROR: Expected single full debug APK at $debug_apk" >&2
             exit 1
           fi
-          debug_apks=(app/build/outputs/apk/debug/*.apk)
+          debug_apks=(app/build/outputs/apk/full/debug/*.apk)
           if [ "${#debug_apks[@]}" -ne 1 ]; then
             echo "ERROR: Expected 1 universal debug APK, found ${#debug_apks[@]}: ${debug_apks[*]}" >&2
             exit 1
           fi
           cp -f "$debug_apk" "dist/yaazh-${TAG}-debug.apk"
 
-          if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
-            cp -f app/build/outputs/mapping/release/mapping.txt "dist/yaazh-${TAG}-mapping.txt"
-          else
-            echo "ERROR: R8 mapping.txt not found" >&2
-            exit 1
-          fi
+          for flavor in fdroid full; do
+            mapping_file="app/build/outputs/mapping/${flavor}Release/mapping.txt"
+            if [ -f "$mapping_file" ]; then
+              cp -f "$mapping_file" "dist/yaazh-${TAG}-${flavor}-mapping.txt"
+            else
+              echo "ERROR: R8 mapping.txt not found at $mapping_file" >&2
+              exit 1
+            fi
+          done
 
           python3 - "$TAG" CHANGELOG.md > dist/RELEASE_NOTES.md <<'PY'
           import re, sys

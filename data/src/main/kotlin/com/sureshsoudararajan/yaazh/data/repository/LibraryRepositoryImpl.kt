@@ -13,6 +13,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.sureshsoudararajan.yaazh.core.audio.PlaybackController
 import com.sureshsoudararajan.yaazh.core.common.AppResult
 import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
+import com.sureshsoudararajan.yaazh.core.common.DistributionCapabilities
 import com.sureshsoudararajan.yaazh.core.common.PathValidator
 import com.sureshsoudararajan.yaazh.core.database.dao.PlaybackHistoryDao
 import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
@@ -65,6 +66,7 @@ class LibraryRepositoryImpl @Inject constructor(
     private val preferencesDataSource: YaazhPreferencesDataSource,
     private val dispatchers: DispatcherProvider,
     private val playbackController: PlaybackController,
+    private val distributionCapabilities: DistributionCapabilities,
 ) : LibraryRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
@@ -582,7 +584,13 @@ class LibraryRepositoryImpl @Inject constructor(
                 }
             }
 
-            AppResult.Error("Allow All Files Access or SAF folder write permission to rename this file.")
+            AppResult.Error(
+                if (distributionCapabilities.supportsAllFilesAccess) {
+                    "Allow All Files Access or SAF folder write permission to rename this file."
+                } else {
+                    "Grant SAF folder write permission in Library to rename this file."
+                },
+            )
         }
 
     override suspend fun deleteSongs(songIds: List<Long>): DeleteSongsResult = withContext(dispatchers.io) {
@@ -594,7 +602,9 @@ class LibraryRepositoryImpl @Inject constructor(
         var api29Sender: android.content.IntentSender? = null
         var api29SongId: Long? = null
         val deferredApi29Ids = mutableListOf<Long>()
-        val hasAllFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+        val hasAllFilesAccess = distributionCapabilities.supportsAllFilesAccess &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            Environment.isExternalStorageManager()
 
         for (id in songIds) {
             if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && api29Sender != null) {

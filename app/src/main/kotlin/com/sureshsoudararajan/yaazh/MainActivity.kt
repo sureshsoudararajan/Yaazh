@@ -94,14 +94,23 @@ class MainActivity : ComponentActivity() {
                     ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
                 }
             }
+            val allFilesAccessSupported = BuildConfig.ENABLE_ALL_FILES_ACCESS
             var hasAllFilesAccess by remember {
                 mutableStateOf(
-                    Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager(),
+                    !allFilesAccessSupported ||
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                        Environment.isExternalStorageManager(),
                 )
             }
             var allFilesDismissed by remember { mutableStateOf(true) }
             var showPermissionsPopup by remember { mutableStateOf(missingAtStart.isNotEmpty()) }
             var showAllFilesPopup by remember { mutableStateOf(false) }
+
+            fun canPromptAllFilesAccess(dismissed: Boolean): Boolean =
+                allFilesAccessSupported &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    !Environment.isExternalStorageManager() &&
+                    !dismissed
 
             fun dismissAllFilesPopup() {
                 allFilesDismissed = true
@@ -118,7 +127,9 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
-                        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+                        val granted = !allFilesAccessSupported ||
+                            Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                            Environment.isExternalStorageManager()
                         hasAllFilesAccess = granted
                         if (granted) showAllFilesPopup = false
                     }
@@ -141,26 +152,21 @@ class MainActivity : ComponentActivity() {
                 if (audioGranted) {
                     mainViewModel.onAudioPermissionGranted()
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                    !Environment.isExternalStorageManager() &&
-                    !allFilesDismissed
-                ) {
+                if (canPromptAllFilesAccess(allFilesDismissed)) {
                     showAllFilesPopup = true
                 }
             }
 
             LaunchedEffect(Unit) {
-                val dismissed = withContext(Dispatchers.IO) {
-                    applicationContext.getSharedPreferences("yaazh_permissions", MODE_PRIVATE)
-                        .getBoolean("all_files_prompt_dismissed", false)
-                }
-                allFilesDismissed = dismissed
-                if (missingAtStart.isEmpty() &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                    !hasAllFilesAccess &&
-                    !dismissed
-                ) {
-                    showAllFilesPopup = true
+                if (allFilesAccessSupported) {
+                    val dismissed = withContext(Dispatchers.IO) {
+                        applicationContext.getSharedPreferences("yaazh_permissions", MODE_PRIVATE)
+                            .getBoolean("all_files_prompt_dismissed", false)
+                    }
+                    allFilesDismissed = dismissed
+                    if (missingAtStart.isEmpty() && !hasAllFilesAccess && !dismissed) {
+                        showAllFilesPopup = true
+                    }
                 }
                 val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Manifest.permission.READ_MEDIA_AUDIO
@@ -242,10 +248,7 @@ class MainActivity : ComponentActivity() {
                                 TextButton(
                                     onClick = {
                                         showPermissionsPopup = false
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                                            !Environment.isExternalStorageManager() &&
-                                            !allFilesDismissed
-                                        ) {
+                                        if (canPromptAllFilesAccess(allFilesDismissed)) {
                                             showAllFilesPopup = true
                                         }
                                     },
@@ -257,7 +260,11 @@ class MainActivity : ComponentActivity() {
                     } else {
                         showPermissionsPopup = false
                     }
-                } else if (showAllFilesPopup && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
+                } else if (allFilesAccessSupported &&
+                    showAllFilesPopup &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    !hasAllFilesAccess
+                ) {
                     AlertDialog(
                         onDismissRequest = ::dismissAllFilesPopup,
                         title = { Text("Allow All Files Access") },

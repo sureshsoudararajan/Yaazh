@@ -25,6 +25,19 @@ android {
         resValue("string", "yaazh_application_id", "com.sureshsoudararajan.yaazh")
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("fdroid") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "ENABLE_ALL_FILES_ACCESS", "false")
+        }
+        create("full") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_ALL_FILES_ACCESS", "true")
+        }
+    }
+
     signingConfigs {
         create("release") {
             val ksPath = System.getenv("RELEASE_KEYSTORE_PATH")
