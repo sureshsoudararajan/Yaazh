@@ -463,4 +463,60 @@ class DataParsersAndWritersTest {
             LyricsRepositoryImpl.extractSafParentSegments("primary:Music", "primary:Other/song.mp3"),
         )
     }
+
+    @Test
+    fun `PlaybackPreferences defaults to offline lyrics and validates custom LRCLIB server URLs`() {
+        val defaults = com.sureshsoudararajan.yaazh.core.model.PlaybackPreferences()
+        assertFalse(defaults.fetchLyricsOnline)
+        assertEquals(com.sureshsoudararajan.yaazh.core.model.DEFAULT_LRCLIB_BASE_URL, defaults.lrclibBaseUrl)
+
+        assertEquals(
+            "https://lyrics.example.org:8443/sub",
+            com.sureshsoudararajan.yaazh.core.model.parseNormalizedHttpBaseUrlOrNull("  https://lyrics.example.org:8443/sub/  "),
+        )
+        org.junit.Assert.assertNull(
+            com.sureshsoudararajan.yaazh.core.model.parseNormalizedHttpBaseUrlOrNull("javascript:alert(1)"),
+        )
+        org.junit.Assert.assertNull(
+            com.sureshsoudararajan.yaazh.core.model.parseNormalizedHttpBaseUrlOrNull("https://user@evil.example"),
+        )
+        assertEquals(
+            com.sureshsoudararajan.yaazh.core.model.DEFAULT_LRCLIB_BASE_URL,
+            com.sureshsoudararajan.yaazh.core.model.normalizeLrclibBaseUrl("invalid url"),
+        )
+    }
+
+    @Test
+    fun `LrclibLyricsProvider routes requests to configured custom base URL`() {
+        kotlinx.coroutines.runBlocking {
+            val requestedUrls = mutableListOf<String>()
+            val mockClient = object : com.sureshsoudararajan.yaazh.data.lyrics.LyricsHttpClient {
+                override suspend fun get(
+                    url: String,
+                    headers: Map<String, String>,
+                ): com.sureshsoudararajan.yaazh.data.lyrics.LyricsHttpResponse {
+                    requestedUrls += url
+                    return com.sureshsoudararajan.yaazh.data.lyrics.LyricsHttpResponse(
+                        statusCode = 200,
+                        body = """{"id":5,"trackName":"Track","artistName":"Artist","albumName":"","duration":180.0,"instrumental":false,"syncedLyrics":"[00:01.00]Line"}""",
+                    )
+                }
+            }
+            val provider = com.sureshsoudararajan.yaazh.data.lyrics.LrclibLyricsProvider(
+                httpClient = mockClient,
+                baseUrlProvider = { "https://lrclib.custom.org/" },
+            ).apply { logger = {} }
+
+            val result = provider.fetchByTags(
+                com.sureshsoudararajan.yaazh.domain.repository.LyricsQuery(
+                    title = "Track",
+                    artist = "Artist",
+                    durationSec = 180,
+                ),
+            )
+            assertTrue(result is com.sureshsoudararajan.yaazh.domain.repository.LyricsProviderResult.Found)
+            assertTrue(requestedUrls.isNotEmpty())
+            assertTrue(requestedUrls.all { it.startsWith("https://lrclib.custom.org/api/") })
+        }
+    }
 }

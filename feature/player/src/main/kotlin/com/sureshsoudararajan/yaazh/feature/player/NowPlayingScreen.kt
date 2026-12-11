@@ -510,6 +510,34 @@ fun NowPlayingRoute(
             onDismiss = { showVisualStyleSheet = false },
         )
     }
+
+    if (state.pendingOnlineLyricsAction != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPendingOnlineLyrics,
+            title = { Text("Fetch Online Lyrics?") },
+            text = {
+                Text(
+                    "Online lyrics lookup is off. Connect to ${state.playbackPrefs.lrclibBaseUrl} using this track's title, artist, album, and duration?",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { viewModel.confirmPendingOnlineLyrics(alwaysEnable = false) }) {
+                        Text("Allow Once")
+                    }
+                    TextButton(onClick = { viewModel.confirmPendingOnlineLyrics(alwaysEnable = true) }) {
+                        Text("Always Allow")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissPendingOnlineLyrics) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable

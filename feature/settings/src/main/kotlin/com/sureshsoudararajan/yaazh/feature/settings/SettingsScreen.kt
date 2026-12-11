@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -71,7 +72,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.common.Formatters
 import com.sureshsoudararajan.yaazh.core.model.AudioEnginePreference
 import com.sureshsoudararajan.yaazh.core.model.AudioFocusBehavior
+import com.sureshsoudararajan.yaazh.core.model.DEFAULT_LRCLIB_BASE_URL
 import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
+import com.sureshsoudararajan.yaazh.core.model.parseNormalizedHttpBaseUrlOrNull
 import com.sureshsoudararajan.yaazh.core.ui.ProjectMetadata
 import com.sureshsoudararajan.yaazh.core.ui.components.SupportDeveloperCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
@@ -115,6 +118,9 @@ fun SettingsRoute(
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showDecoderDialog by rememberSaveable { mutableStateOf(false) }
     var showStatsDialog by rememberSaveable { mutableStateOf(false) }
+    var showLrclibUrlDialog by rememberSaveable { mutableStateOf(false) }
+    var lrclibUrlInput by rememberSaveable { mutableStateOf("") }
+    var lrclibUrlError by rememberSaveable { mutableStateOf<String?>(null) }
     var playbackExpanded by rememberSaveable {
         mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.PLAYBACK_ENGINE))
     }
@@ -314,10 +320,36 @@ fun SettingsRoute(
                             onCheckedChange = viewModel::setFetchLyricsOnline,
                         )
                         Text(
-                            text = "Privacy: title, artist, album, and duration are sent to lrclib.net only when no embedded tag or local .lrc file exists.",
+                            text = "Off by default. When enabled or manually confirmed, title, artist, album, and duration are sent only to your configured LRCLIB server when no embedded tag or local .lrc file exists.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        YaazhDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    lrclibUrlInput = state.playback.lrclibBaseUrl
+                                    lrclibUrlError = null
+                                    showLrclibUrlDialog = true
+                                }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("LRCLIB Server URL", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = state.playback.lrclibBaseUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Configure LRCLIB server URL",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         YaazhDivider()
                         SettingSwitchRow(
                             title = "Prefer Synced Lyrics (.LRC)",
@@ -629,6 +661,64 @@ fun SettingsRoute(
             },
             confirmButton = {
                 TextButton(onClick = { showStatsDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showLrclibUrlDialog) {
+        AlertDialog(
+            onDismissRequest = { showLrclibUrlDialog = false },
+            title = { Text("LRCLIB Server URL") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Use the default LRCLIB service or point to any compatible self-hosted LRCLIB instance.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = lrclibUrlInput,
+                        onValueChange = {
+                            lrclibUrlInput = it
+                            lrclibUrlError = null
+                        },
+                        label = { Text("Base URL (e.g. $DEFAULT_LRCLIB_BASE_URL)") },
+                        singleLine = true,
+                        isError = lrclibUrlError != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    lrclibUrlError?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (parseNormalizedHttpBaseUrlOrNull(lrclibUrlInput) != null &&
+                            viewModel.setLrclibBaseUrl(lrclibUrlInput)
+                        ) {
+                            showLrclibUrlDialog = false
+                        } else {
+                            lrclibUrlError = "Enter a valid http:// or https:// server URL"
+                        }
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            viewModel.resetLrclibBaseUrl()
+                            showLrclibUrlDialog = false
+                        },
+                    ) { Text("Reset Default") }
+                    TextButton(onClick = { showLrclibUrlDialog = false }) { Text("Cancel") }
+                }
             },
         )
     }

@@ -1,11 +1,15 @@
 package com.sureshsoudararajan.yaazh.data.lyrics
 
+import com.sureshsoudararajan.yaazh.core.datastore.YaazhPreferencesDataSource
+import com.sureshsoudararajan.yaazh.core.model.DEFAULT_LRCLIB_BASE_URL
 import com.sureshsoudararajan.yaazh.core.model.LyricsSearchCandidate
+import com.sureshsoudararajan.yaazh.core.model.normalizeLrclibBaseUrl
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsProvider
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsProviderResult
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -103,14 +107,30 @@ class HttpUrlConnectionLyricsHttpClient @Inject constructor() : LyricsHttpClient
 }
 
 @Singleton
-class LrclibLyricsProvider @Inject constructor(
+class LrclibLyricsProvider internal constructor(
     private val httpClient: LyricsHttpClient,
+    private val baseUrlProvider: suspend () -> String,
 ) : LyricsProvider {
+
+    @Inject
+    constructor(
+        httpClient: LyricsHttpClient,
+        preferencesDataSource: YaazhPreferencesDataSource,
+    ) : this(
+        httpClient = httpClient,
+        baseUrlProvider = { preferencesDataSource.playbackPreferences.first().lrclibBaseUrl },
+    )
+
+    constructor(httpClient: LyricsHttpClient) : this(
+        httpClient = httpClient,
+        baseUrlProvider = { DEFAULT_LRCLIB_BASE_URL },
+    )
 
     override val providerId: String = "lrclib"
     internal var logger: (String) -> Unit = { msg -> runCatching { android.util.Log.d("YaazhLyrics", msg) } }
 
     override suspend fun fetchByTags(query: LyricsQuery): LyricsProviderResult {
+        val baseUrl = normalizeLrclibBaseUrl(baseUrlProvider())
         val headers = defaultHeaders()
         val hasTitle = query.title.isNotBlank()
         val hasArtist = query.artist.isNotBlank()
@@ -119,13 +139,13 @@ class LrclibLyricsProvider @Inject constructor(
         if (hasTitle && hasArtist) {
             if (query.durationSec in 1..3600) {
                 if (query.album.isNotBlank()) {
-                    when (val exactWithAlbum = tryGetEndpoint(query, includeAlbum = true, headers = headers)) {
+                    when (val exactWithAlbum = tryGetEndpoint(baseUrl, query, includeAlbum = true, headers = headers)) {
                         is LyricsProviderResult.Found -> return exactWithAlbum
                         is LyricsProviderResult.NetworkError -> return exactWithAlbum
                         is LyricsProviderResult.NotFound -> Unit
                     }
                 }
-                when (val exactNoAlbum = tryGetEndpoint(query, includeAlbum = false, headers = headers)) {
+                when (val exactNoAlbum = tryGetEndpoint(baseUrl, query, includeAlbum = false, headers = headers)) {
                     is LyricsProviderResult.Found -> return exactNoAlbum
                     is LyricsProviderResult.NetworkError -> return exactNoAlbum
                     is LyricsProviderResult.NotFound -> Unit
@@ -133,7 +153,7 @@ class LrclibLyricsProvider @Inject constructor(
             }
 
             val withArtistCandidates = try {
-                searchInternal(query, headers)
+                searchInternal(baseUrl, query, headers)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -148,7 +168,7 @@ class LrclibLyricsProvider @Inject constructor(
         if (hasTitle) {
             val titleOnlyQuery = query.copy(artist = "", album = "", freeTextFallbackQuery = query.title)
             val titleOnlyCandidates = try {
-                searchByFreeText(query.title, headers)
+                searchByFreeText(baseUrl, query.title, headers)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -184,7 +204,7 @@ class LrclibLyricsProvider @Inject constructor(
             if (titleWords.size > 2) {
                 val twoWords = titleWords.take(2).joinToString(" ")
                 val twoWordCandidates = try {
-                    searchByFreeText(twoWords, headers)
+                    searchByFreeText(baseUrl, twoWords, headers)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -209,7 +229,7 @@ class LrclibLyricsProvider @Inject constructor(
             }
         } else if (query.freeTextFallbackQuery.isNotBlank()) {
             val freeCandidates = try {
-                searchByFreeText(query.freeTextFallbackQuery, headers)
+                searchByFreeText(baseUrl, query.freeTextFallbackQuery, headers)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -241,8 +261,9 @@ class LrclibLyricsProvider @Inject constructor(
     }
 
     override suspend fun search(query: LyricsQuery): List<LyricsSearchCandidate> {
+        val baseUrl = normalizeLrclibBaseUrl(baseUrlProvider())
         val headers = defaultHeaders()
-        val raw = searchInternal(query, headers)
+        val raw = searchInternal(baseUrl, query, headers)
         return raw.map { candidate ->
             val breakdown = LyricsMatchScorer.score(query, candidate)
             candidate.copy(matchScore = breakdown.totalScore)
@@ -253,6 +274,7 @@ class LrclibLyricsProvider @Inject constructor(
     }
 
     private suspend fun tryGetEndpoint(
+        baseUrl: String,
         query: LyricsQuery,
         includeAlbum: Boolean,
         headers: Map<String, String>,
@@ -267,7 +289,7 @@ class LrclibLyricsProvider @Inject constructor(
                 append("&duration=").append(query.durationSec)
             }
         }
-        val url = "$BASE_URL/api/get?$params"
+        val url = "$baseUrl/api/get?$params"
         val resp = try {
             httpClient.get(url, headers)
         } catch (e: CancellationException) {
@@ -296,18 +318,19 @@ class LrclibLyricsProvider @Inject constructor(
     }
 
     private suspend fun searchInternal(
+        baseUrl: String,
         query: LyricsQuery,
         headers: Map<String, String>,
     ): List<LyricsSearchCandidate> {
         val url = when {
             query.title.isNotBlank() && query.artist.isNotBlank() -> {
-                "$BASE_URL/api/search?track_name=${urlEncode(query.title)}&artist_name=${urlEncode(query.artist)}"
+                "$baseUrl/api/search?track_name=${urlEncode(query.title)}&artist_name=${urlEncode(query.artist)}"
             }
             query.freeTextFallbackQuery.isNotBlank() -> {
-                "$BASE_URL/api/search?q=${urlEncode(query.freeTextFallbackQuery)}"
+                "$baseUrl/api/search?q=${urlEncode(query.freeTextFallbackQuery)}"
             }
             query.title.isNotBlank() -> {
-                "$BASE_URL/api/search?q=${urlEncode(query.title)}"
+                "$baseUrl/api/search?q=${urlEncode(query.title)}"
             }
             else -> return emptyList()
         }
@@ -315,11 +338,12 @@ class LrclibLyricsProvider @Inject constructor(
     }
 
     private suspend fun searchByFreeText(
+        baseUrl: String,
         freeQuery: String,
         headers: Map<String, String>,
     ): List<LyricsSearchCandidate> {
         if (freeQuery.isBlank()) return emptyList()
-        return executeSearchUrl("$BASE_URL/api/search?q=${urlEncode(freeQuery)}", headers)
+        return executeSearchUrl("$baseUrl/api/search?q=${urlEncode(freeQuery)}", headers)
     }
 
     private suspend fun executeSearchUrl(
@@ -373,7 +397,6 @@ class LrclibLyricsProvider @Inject constructor(
     )
 
     companion object {
-        private const val BASE_URL = "https://lrclib.net"
         private const val USER_AGENT = "Yaazh/1.0 (https://github.com/sureshsoudararajan/Yaazh)"
         private val json = Json { ignoreUnknownKeys = true }
     }
