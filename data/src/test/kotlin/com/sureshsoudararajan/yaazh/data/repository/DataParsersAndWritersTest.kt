@@ -360,4 +360,19 @@ class DataParsersAndWritersTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `rename helpers preserve intentional dots when extension omitted or extensionless`() {
+        val target = buildRenamedTargetName("01. Intro", "mp3")
+        assertEquals("01. Intro.mp3", target)
+        assertEquals("01. Intro", deriveTitleFromRename(target, "mp3"))
+
+        val explicitExt = buildRenamedTargetName("01. Intro.MP3", "mp3")
+        assertEquals("01. Intro.MP3", explicitExt)
+        assertEquals("01. Intro", deriveTitleFromRename(explicitExt, "mp3"))
+
+        val extensionless = buildRenamedTargetName("Track 1.5", "")
+        assertEquals("Track 1.5", extensionless)
+        assertEquals("Track 1.5", deriveTitleFromRename(extensionless, ""))
+    }
 }

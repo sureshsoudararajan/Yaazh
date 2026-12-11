@@ -458,6 +458,62 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun removeSongIdsFromQueue(songIds: Set<Long>) {
+        if (songIds.isEmpty()) return
+        scope.launch {
+            val p = player
+            var changed = false
+            for (idx in queueSongs.indices.reversed()) {
+                if (queueSongs[idx].id !in songIds) continue
+                val removed = queueSongs.removeAt(idx)
+                unshuffledQueue?.remove(removed)
+                changed = true
+                if (idx in windowStartIndex until windowEndExclusive) {
+                    val localIdx = idx - windowStartIndex
+                    if (p != null && localIdx in 0 until p.mediaItemCount) {
+                        p.removeMediaItem(localIdx)
+                    }
+                    windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
+                } else if (idx < windowStartIndex) {
+                    windowStartIndex = (windowStartIndex - 1).coerceAtLeast(0)
+                    windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
+                }
+            }
+            if (!changed) return@launch
+            if (queueSongs.isEmpty()) {
+                windowStartIndex = 0
+                windowEndExclusive = 0
+                lastLogicalIndex = -1
+                p?.stop()
+                if (p != null) {
+                    syncStateFromPlayer(p)
+                } else {
+                    _playbackState.update {
+                        it.copy(
+                            currentSong = null,
+                            queue = emptyList(),
+                            currentIndex = -1,
+                            isPlaying = false,
+                            canSkipPrevious = false,
+                            canSkipNext = false,
+                        )
+                    }
+                }
+            } else if (p != null) {
+                if (p.mediaItemCount == 0) {
+                    reanchorWindowAroundCurrentItem(p, windowStartIndex.coerceIn(0, queueSongs.lastIndex))
+                } else {
+                    maybeExtendWindow(p)
+                }
+                lastLogicalIndex = logicalIndex(p)
+                syncStateFromPlayer(p)
+                persistSession(p, includeQueue = true)
+            } else {
+                _playbackState.update { it.copy(queue = queueSongs.toList()) }
+            }
+        }
+    }
+
     fun clearQueue() {
         scope.launch {
             playSongsJob?.cancel()

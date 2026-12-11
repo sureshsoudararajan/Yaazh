@@ -82,6 +82,7 @@ class LibraryViewModel @Inject constructor(
     private val duplicateGroups = MutableStateFlow<List<List<Song>>>(emptyList())
     private val actionMessage = MutableStateFlow<String?>(null)
     private val pendingDeleteRequest = MutableStateFlow<PendingDeleteRequest?>(null)
+    private var deferredDeleteSongIds: List<Long> = emptyList()
     private val onlyWithLyrics = MutableStateFlow(false)
 
     private val songsForSelectedCategory = combine(
@@ -285,12 +286,14 @@ class LibraryViewModel @Inject constructor(
 
     fun deleteSongs(songIds: List<Long>) {
         viewModelScope.launch {
+            deferredDeleteSongIds = emptyList()
             when (val res = libraryRepository.deleteSongs(songIds)) {
                 is DeleteSongsResult.Deleted -> {
                     actionMessage.value = "Deleted ${res.count} file(s)"
                     selectedIds.value = emptySet()
                 }
                 is DeleteSongsResult.RequiresConfirmation -> {
+                    deferredDeleteSongIds = res.deferredSongIds
                     pendingDeleteRequest.value = PendingDeleteRequest(
                         intentSender = res.intentSender,
                         songIds = res.pendingSongIds,
@@ -305,14 +308,20 @@ class LibraryViewModel @Inject constructor(
 
     fun onSystemDeleteConfirmed(songIds: List<Long>, approved: Boolean) {
         pendingDeleteRequest.value = null
+        val remaining = deferredDeleteSongIds
+        deferredDeleteSongIds = emptyList()
         if (!approved) {
             actionMessage.value = "Deletion cancelled"
             return
         }
         viewModelScope.launch {
             val removed = libraryRepository.confirmSongsDeleted(songIds)
-            selectedIds.value = emptySet()
-            actionMessage.value = "Deleted $removed audio file(s)"
+            if (remaining.isNotEmpty()) {
+                deleteSongs(remaining)
+            } else {
+                selectedIds.value = emptySet()
+                actionMessage.value = "Deleted $removed audio file(s)"
+            }
         }
     }
 

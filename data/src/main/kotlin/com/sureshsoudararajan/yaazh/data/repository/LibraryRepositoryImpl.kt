@@ -488,72 +488,103 @@ class LibraryRepositoryImpl @Inject constructor(
                 val doc = DocumentFile.fromSingleUri(context, uri)
                 val oldName = doc?.name ?: ""
                 val ext = PathValidator.extractExtension(oldName)
-                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
-                    "$sanitized.$ext"
-                } else {
-                    sanitized
-                }
-                if (doc != null && doc.renameTo(targetName)) {
-                    val updated = entity.copy(
-                        title = targetName.substringBeforeLast('.'),
-                        contentUri = doc.uri.toString(),
-                        filePath = doc.uri.toString(),
-                    )
-                    songDao.update(updated)
-                    val domainSong = updated.toDomain()
-                    playbackController.updateSongInQueue(domainSong)
-                    return@withContext AppResult.Success(domainSong)
+                val targetName = buildRenamedTargetName(sanitized, ext)
+                val suspension = playbackController.suspendIfPlayingSong(entity.id)
+                var renamedSong: Song? = null
+                try {
+                    if (doc != null && doc.renameTo(targetName)) {
+                        val updated = entity.copy(
+                            title = deriveTitleFromRename(targetName, ext),
+                            contentUri = doc.uri.toString(),
+                            filePath = doc.uri.toString(),
+                        )
+                        songDao.update(updated)
+                        val domainSong = updated.toDomain()
+                        renamedSong = domainSong
+                        playbackController.resumeAfterFileMutation(domainSong, suspension)
+                        return@withContext AppResult.Success(domainSong)
+                    }
+                } finally {
+                    if (renamedSong == null && suspension != null) {
+                        playbackController.resumeAfterFileMutation(entity.toDomain(), suspension)
+                    }
                 }
             }
 
             if (entity.filePath.startsWith("/") && PathValidator.isSafeLocalFile(entity.filePath)) {
                 val oldFile = File(entity.filePath)
                 val ext = PathValidator.extractExtension(oldFile.name)
-                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
-                    "$sanitized.$ext"
-                } else {
-                    sanitized
-                }
+                val targetName = buildRenamedTargetName(sanitized, ext)
                 val newFile = File(oldFile.parentFile, targetName)
-                if (oldFile.exists() && oldFile.renameTo(newFile)) {
-                    runCatching {
-                        val values = ContentValues().apply {
-                            put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                if (oldFile.exists()) {
+                    val suspension = playbackController.suspendIfPlayingSong(entity.id)
+                    var renamedSong: Song? = null
+                    try {
+                        if (oldFile.renameTo(newFile)) {
+                            runCatching {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                                }
+                                context.contentResolver.update(uri, values, null, null)
+                            }
+                            MediaScannerConnection.scanFile(
+                                context,
+                                arrayOf(oldFile.absolutePath, newFile.absolutePath),
+                                null,
+                                null,
+                            )
+                            val updated = entity.copy(
+                                filePath = newFile.absolutePath,
+                                title = deriveTitleFromRename(targetName, ext),
+                            )
+                            songDao.update(updated)
+                            val domainSong = updated.toDomain()
+                            renamedSong = domainSong
+                            playbackController.resumeAfterFileMutation(domainSong, suspension)
+                            return@withContext AppResult.Success(domainSong)
                         }
-                        context.contentResolver.update(uri, values, null, null)
+                    } finally {
+                        if (renamedSong == null && suspension != null) {
+                            playbackController.resumeAfterFileMutation(entity.toDomain(), suspension)
+                        }
                     }
-                    MediaScannerConnection.scanFile(context, arrayOf(newFile.absolutePath), null, null)
-                    val updated = entity.copy(
-                        filePath = newFile.absolutePath,
-                        title = targetName.substringBeforeLast('.'),
-                    )
-                    songDao.update(updated)
-                    val domainSong = updated.toDomain()
-                    playbackController.updateSongInQueue(domainSong)
-                    return@withContext AppResult.Success(domainSong)
                 }
             }
 
             // Fallback: MediaStore DISPLAY_NAME update on Android 10+ when app owns or has access
-            val mediastoreRenamed = runCatching {
-                val ext = PathValidator.extractExtension(entity.filePath.ifBlank { entity.title })
-                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
-                    "$sanitized.$ext"
-                } else {
-                    sanitized
-                }
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
-                }
-                context.contentResolver.update(uri, values, null, null) > 0
-            }.getOrDefault(false)
+            val fallbackExt = PathValidator.extractExtension(entity.filePath.ifBlank { entity.title })
+            val fallbackTargetName = buildRenamedTargetName(sanitized, fallbackExt)
+            val suspension = playbackController.suspendIfPlayingSong(entity.id)
+            var fallbackRenamedSong: Song? = null
+            try {
+                val mediastoreRenamed = runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fallbackTargetName)
+                    }
+                    context.contentResolver.update(uri, values, null, null) > 0
+                }.getOrDefault(false)
 
-            if (mediastoreRenamed) {
-                val updated = entity.copy(title = sanitized.substringBeforeLast('.'))
-                songDao.upsert(updated)
-                val domainSong = updated.toDomain()
-                playbackController.updateSongInQueue(domainSong)
-                return@withContext AppResult.Success(domainSong)
+                if (mediastoreRenamed) {
+                    val updatedFilePath = if (entity.filePath.startsWith("/")) {
+                        val parent = File(entity.filePath).parentFile
+                        if (parent != null) File(parent, fallbackTargetName).absolutePath else entity.filePath
+                    } else {
+                        entity.filePath
+                    }
+                    val updated = entity.copy(
+                        filePath = updatedFilePath,
+                        title = deriveTitleFromRename(fallbackTargetName, fallbackExt),
+                    )
+                    songDao.upsert(updated)
+                    val domainSong = updated.toDomain()
+                    fallbackRenamedSong = domainSong
+                    playbackController.resumeAfterFileMutation(domainSong, suspension)
+                    return@withContext AppResult.Success(domainSong)
+                }
+            } finally {
+                if (fallbackRenamedSong == null && suspension != null) {
+                    playbackController.resumeAfterFileMutation(entity.toDomain(), suspension)
+                }
             }
 
             AppResult.Error("Allow All Files Access or SAF folder write permission to rename this file.")
@@ -566,9 +597,15 @@ class LibraryRepositoryImpl @Inject constructor(
         val pendingMediaStoreUris = mutableListOf<Uri>()
         val pendingMediaStoreIds = mutableListOf<Long>()
         var api29Sender: android.content.IntentSender? = null
+        var api29SongId: Long? = null
+        val deferredApi29Ids = mutableListOf<Long>()
         val hasAllFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
 
         for (id in songIds) {
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && api29Sender != null) {
+                deferredApi29Ids += id
+                continue
+            }
             val entity = songDao.getById(id) ?: continue
             val uri = entity.contentUri.toUri()
             val isSafDoc = uri.authority == "com.android.externalstorage.documents"
@@ -596,6 +633,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 } catch (sec: SecurityException) {
                     if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
                         api29Sender = sec.userAction.actionIntent.intentSender
+                        api29SongId = id
                     }
                 } catch (_: Throwable) {
                 }
@@ -614,25 +652,25 @@ class LibraryRepositoryImpl @Inject constructor(
             successfullyRemovedIds.chunked(500).forEach { chunk ->
                 songDao.deleteByIds(chunk)
             }
+            playbackController.removeSongIdsFromQueue(successfullyRemovedIds.toSet())
         }
 
-        if (pendingMediaStoreUris.isNotEmpty()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val sender = runCatching {
-                    MediaStore.createDeleteRequest(context.contentResolver, pendingMediaStoreUris).intentSender
-                }.getOrNull()
-                if (sender != null) {
-                    return@withContext DeleteSongsResult.RequiresConfirmation(
-                        intentSender = sender,
-                        pendingSongIds = pendingMediaStoreIds,
-                    )
-                }
-            } else if (api29Sender != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && pendingMediaStoreUris.isNotEmpty()) {
+            val sender = runCatching {
+                MediaStore.createDeleteRequest(context.contentResolver, pendingMediaStoreUris).intentSender
+            }.getOrNull()
+            if (sender != null) {
                 return@withContext DeleteSongsResult.RequiresConfirmation(
-                    intentSender = api29Sender!!,
+                    intentSender = sender,
                     pendingSongIds = pendingMediaStoreIds,
                 )
             }
+        } else if (api29Sender != null && api29SongId != null) {
+            return@withContext DeleteSongsResult.RequiresConfirmation(
+                intentSender = api29Sender!!,
+                pendingSongIds = listOf(api29SongId!!),
+                deferredSongIds = deferredApi29Ids,
+            )
         }
 
         if (deletedCount == 0) {
@@ -646,7 +684,23 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun confirmSongsDeleted(songIds: List<Long>): Int = withContext(dispatchers.io) {
         if (songIds.isEmpty()) return@withContext 0
-        songIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+        val confirmedIds = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            // Android 10 RecoverableSecurityException grants consent for the URI; the app must execute delete().
+            songIds.filter { id ->
+                val entity = songDao.getById(id) ?: return@filter false
+                runCatching {
+                    context.contentResolver.delete(entity.contentUri.toUri(), null, null) > 0
+                }.getOrDefault(false) || (
+                    entity.filePath.startsWith("/") && !File(entity.filePath).exists()
+                )
+            }
+        } else {
+            songIds
+        }
+        if (confirmedIds.isEmpty()) return@withContext 0
+        val removed = confirmedIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+        playbackController.removeSongIdsFromQueue(confirmedIds.toSet())
+        removed
     }
 
     override suspend fun findDuplicates(): List<List<Song>> = withContext(dispatchers.io) {
@@ -706,6 +760,20 @@ internal class PlaybackHistorySessionTracker(
         }
     }
 }
+
+internal fun buildRenamedTargetName(sanitizedName: String, originalExtension: String): String =
+    if (originalExtension.isNotBlank() && !sanitizedName.endsWith(".$originalExtension", ignoreCase = true)) {
+        "$sanitizedName.$originalExtension"
+    } else {
+        sanitizedName
+    }
+
+internal fun deriveTitleFromRename(targetName: String, originalExtension: String): String =
+    if (originalExtension.isNotBlank() && targetName.endsWith(".$originalExtension", ignoreCase = true)) {
+        targetName.dropLast(originalExtension.length + 1)
+    } else {
+        targetName
+    }
 
 internal suspend inline fun executeSingleFlightScan(
     lock: AtomicBoolean,
