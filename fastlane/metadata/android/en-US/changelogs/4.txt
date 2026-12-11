@@ -1,0 +1,6 @@
+Yaazh v1.0.3:
+- Fix dynamic color sync, collapsible/grouped settings & boundary skip states
+- 35ms synced lyrics scrolling, widget cold-start resume & Accent Tint default
+- Keep playback active on swipe from Recents within Android 12+ limits
+- F-Droid hardening: fdroid/full flavors, default-off LRCLIB, custom URL & Fastlane assets
+- Room v4 non-destructive rescans, FTS4/stats/MP4 lyrics fixes, JNI/OOM guards & expanded tests

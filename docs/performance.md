@@ -41,12 +41,12 @@
   - `app/proguard-rules.pro`: targeted rules for Kotlinx Serialization `$$serializer` classes, Room `@Entity`/`RoomDatabase` types, and optional transitive warnings.
 - **ART Baseline Profile (`app/src/main/baseline-prof.txt` + `androidx.profileinstaller:1.4.0`)**: Compiles hot startup paths (`YaazhApplication`, `MainActivity`, `YaazhNavHostKt`), Home/Library/Search routes, `PlaybackController`, `YaazhMediaSessionService`, and `FfmpegNativeBridge` into the packaged APK's ART profile.
 
-## 4. Emulator & Physical Device Profiling (`v1.0.2` Verification)
-Smoke and playback stability were verified in an Android 11 (`x86_64` `aosp_atd`, TCG software emulator) installing `app-debug.apk`, playing a 75 s track for 65 seconds with `NotificationProvider: 0`, `Failed to load bitmap: 0`, and `FATAL EXCEPTION: 0` in `adb logcat`. For hardware frame timing (`gfxinfo`) on a physical Android device after installing `app/build/outputs/apk/releaseLike/app-releaseLike.apk`:
+## 4. Emulator & Physical Device Profiling (`v1.0.2` Baseline & `v1.0.3` Notes)
+For `v1.0.3`, automated headless verification covered all 13 Gradle modules (`130` unique JVM/Robolectric tests, `lintDebug`, `:app:lintFdroidDebug`, `:app:lintFullDebug`, and ABI-split `fdroidRelease`/`fullRelease` builds); no live `adb` hardware device was attached in this Linux container, so physical frame-timing (`gfxinfo`) and Motorola background-retention checks remain for on-device QA. For historical `v1.0.2` baseline, smoke and playback stability were verified in an Android 11 (`x86_64` `aosp_atd`, TCG software emulator) installing `app-debug.apk`, playing a 75 s track for 65 seconds with `NotificationProvider: 0`, `Failed to load bitmap: 0`, and `FATAL EXCEPTION: 0` in `adb logcat`. For hardware frame timing (`gfxinfo`) on a physical Android device after installing `app/build/outputs/apk/fdroid/releaseLike/app-fdroid-releaseLike.apk` (or `full/releaseLike`):
 
 ```bash
-# 1. Install releaseLike APK
-adb install -r app/build/outputs/apk/releaseLike/app-releaseLike.apk
+# 1. Install fdroid releaseLike APK
+adb install -r app/build/outputs/apk/fdroid/releaseLike/app-fdroid-releaseLike.apk
 
 # 2. Cold startup timing (repeat 3x)
 for i in 1 2 3; do

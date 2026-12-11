@@ -18,8 +18,8 @@ android {
         applicationId = "com.sureshsoudararajan.yaazh"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "yaazh_application_id", "com.sureshsoudararajan.yaazh")

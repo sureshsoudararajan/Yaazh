@@ -1,4 +1,4 @@
-# Yaazh Development Status (`v1.0.2`)
+# Yaazh Development Status (`v1.0.3`, `versionCode 4`)
 
 Current implementation, verification, and release readiness tracking for **Yaazh**.
 
@@ -6,43 +6,52 @@ Current implementation, verification, and release readiness tracking for **Yaazh
 
 | Area | Status | Notes & References |
 | :--- | :---: | :--- |
-| **Multi-Module Architecture** | Ready | 16 Gradle modules ([settings.gradle.kts](settings.gradle.kts), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
-| **Dual-Tier Audio Engine (Media3 + FFmpeg 7.1.1)** | Ready | Tier 1 Media3 `1.11.1` + Tier 2 LGPL-2.1 FFmpeg ([scripts/build_ffmpeg_android.sh](scripts/build_ffmpeg_android.sh), [docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)) |
-| **Synced & Cascading LRCLIB Lyrics** | Ready | Room cache + embedded tags + `.lrc`/`.txt` + 3-pass fallback ([docs/lyrics.md](docs/lyrics.md)) |
-| **Native RemoteViews Widgets & Transparency** | Ready | `YaazhCompactWidgetReceiver` & `YaazhLargeWidgetReceiver` with sharp vector icons, density-scaled radii, and `1%–100%` opacity ([AndroidManifest.xml](app/src/main/AndroidManifest.xml)) |
-| **Permissions & Privacy Isolation** | Ready | Runtime Audio, Notifications, Nearby Devices (`BLUETOOTH_CONNECT`/`BLUETOOTH_SCAN`), zero telemetry, optional LRCLIB `INTERNET` ([PRIVACY.md](PRIVACY.md)) |
-| **Performance, R8 & Baseline Profile** | Ready | Isolated `song_stats` (`MIGRATION_2_3`), deferred FFmpeg `.so` loading, `StrictMode`, `releaseLike` verified, `baseline-prof.txt` ([docs/performance.md](docs/performance.md)) |
-| **ABI Splits & Release Signing Config** | Ready | `-PenableAbiSplits=true` per-ABI + universal builds ([app/build.gradle.kts](app/build.gradle.kts)) |
-| **GitHub Actions CI & Signed Releases** | Ready | `setup-android@v4`, NDK `27.3.13750724`, CMake `3.31.5`, `apksigner`, `SHA256SUMS.txt` ([ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml)) |
+| **Multi-Module Architecture & Flavors** | Ready | 16 Gradle modules; `fdroid` (default, no `MANAGE_EXTERNAL_STORAGE`) & `full` flavors ([settings.gradle.kts](settings.gradle.kts), [app/build.gradle.kts](app/build.gradle.kts), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
+| **Dual-Tier Audio Engine (Media3 + FFmpeg 7.1.1)** | Ready | Tier 1 Media3 `1.11.1` + Tier 2 LGPL-2.1 FFmpeg built with `-ffile-prefix-map` & SHA-256 verification ([scripts/build_ffmpeg_android.sh](scripts/build_ffmpeg_android.sh), [docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)) |
+| **Synced Lyrics & Opt-In LRCLIB** | Ready | Default-OFF online lookup with opt-in prompt, custom LRCLIB URL, 35 ms smooth lyrics scroll, MP4 `mdat`-past parser & SAF sidecars ([docs/lyrics.md](docs/lyrics.md)) |
+| **Native RemoteViews Widgets & Transparency** | Ready | `YaazhCompactWidgetReceiver` & `YaazhLargeWidgetReceiver` with Accent Tint default, widget cold-start resume, sharp vector icons & `1%–100%` opacity ([AndroidManifest.xml](app/src/main/AndroidManifest.xml)) |
+| **Permissions, Backup & Privacy Isolation** | Ready | Scoped storage + Nearby Devices, default-excluded device-local DB/URIs from cloud backup, disabled `dependenciesInfo` & `vcsInfo` ([PRIVACY.md](PRIVACY.md), [docs/FDROID_SUBMISSION.md](docs/FDROID_SUBMISSION.md)) |
+| **Performance, Room v4 & Baseline Profile** | Ready | Room v4 (`MIGRATION_3_4` FTS4 triggers), isolated `song_stats`, non-destructive rescans, `StrictMode`, R8, `baseline-prof.txt` ([docs/performance.md](docs/performance.md)) |
+| **ABI Splits & Release Signing Config** | Ready | `-PenableAbiSplits=true` per-ABI + universal builds across `fdroid` and `full` ([app/build.gradle.kts](app/build.gradle.kts)) |
+| **GitHub Actions CI & Signed Releases** | Ready | Full-module tests (`test` including `:domain` & `:app` flavors), `lintDebug`, `:app:lintFdroidDebug`, `:app:lintFullDebug`, `apksigner`, `SHA256SUMS.txt` ([ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml)) |
 
 ---
 
 ## Automated Test Suites
 
-| Module | Test Suite File | Coverage Focus |
+40 unit/Robolectric test files (`130` unique test cases; `142` total executions including `fdroid` + `full` `:app` flavor runs) across all 13 test-bearing Gradle modules:
+
+| Module | Test Suite Files | Coverage Focus |
 | :--- | :--- | :--- |
-| `:app` | [YaazhWidgetTest.kt](app/src/test/kotlin/com/sureshsoudararajan/yaazh/widget/YaazhWidgetTest.kt) | Robolectric API 29 & 35 Compact/Large RemoteViews rendering, idle & playing states |
-| `:core:audio` | [AudioDecoderErrorTranslatorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/AudioDecoderErrorTranslatorTest.kt) | User-friendly decoder & container error mapping |
-| `:core:audio` | [AudioFormatDetectorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/AudioFormatDetectorTest.kt) | Tier 1 Media3 vs Tier 2 FFmpeg codec/extension classification |
-| `:core:audio` | [YaazhAudioProcessorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/dsp/YaazhAudioProcessorTest.kt) | DSP stereo balance, mono downmix, gain/ReplayGain clamping |
+| `:app` | [YaazhWidgetTest.kt](app/src/test/kotlin/com/sureshsoudararajan/yaazh/widget/YaazhWidgetTest.kt) | Robolectric Compact/Large `RemoteViews` rendering, cold-start intents, boundary skip enablement |
+| `:core:audio` | [AudioDecoderErrorTranslatorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/AudioDecoderErrorTranslatorTest.kt), [AudioFormatDetectorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/AudioFormatDetectorTest.kt), [YaazhAudioProcessorTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/dsp/YaazhAudioProcessorTest.kt), [AccuratePositionFlowTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/AccuratePositionFlowTest.kt), [CrossfadePolicyTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/CrossfadePolicyTest.kt), [ExternalUriResolutionTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/ExternalUriResolutionTest.kt), [FfmpegStreamBridgeTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/FfmpegStreamBridgeTest.kt), [LargeQueueShuffleGuardTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/LargeQueueShuffleGuardTest.kt), [QueueEmptyResetTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/QueueEmptyResetTest.kt), [ServiceReleaseAndRehydrationTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/ServiceReleaseAndRehydrationTest.kt), [ServiceTaskRemovalPolicyTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/ServiceTaskRemovalPolicyTest.kt), [SkipBoundsAndCommandsTest.kt](core/audio/src/test/kotlin/com/sureshsoudararajan/yaazh/core/audio/SkipBoundsAndCommandsTest.kt) | Format detection (incl. pre-ID3v2), DSP, FFmpeg seek masking, 35 ms lyrics flow, task removal, Repeat One crossfade, queue rehydration, external URI probing, boundary skip commands |
 | `:core:common` | [FormattersAndValidatorTest.kt](core/common/src/test/kotlin/com/sureshsoudararajan/yaazh/core/common/FormattersAndValidatorTest.kt) | Duration/bitrate formatters and path traversal safety |
-| `:core:database` | [YaazhDatabaseTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/YaazhDatabaseTest.kt) | Room schema v3, `MIGRATION_2_3` (`song_stats`), FTS4 full-text search, lyrics cache, playback listening time |
-| `:core:model` | [AudioFormatTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/AudioFormatTest.kt) | Supported audio formats & decoder tier metadata |
-| `:core:model` | [DefaultEqualizerPresetsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/DefaultEqualizerPresetsTest.kt) | Integrity of 14 built-in equalizer presets & band curves |
-| `:core:model` | [ThemeModelsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/ThemeModelsTest.kt) | Theme presets, player/progress styles, `1%–100%` widget transparency bounds |
-| `:core:ui` | [QrCodeGeneratorTest.kt](core/ui/src/test/kotlin/com/sureshsoudararajan/yaazh/core/ui/components/QrCodeGeneratorTest.kt) | UPI payment URI encoding & QR matrix generation |
-| `:data` | [LyricsSystemTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/lyrics/LyricsSystemTest.kt) | Promo watermark filtering, tag cleaning, cascading 3-pass LRCLIB search |
-| `:data` | [DataParsersAndWritersTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/repository/DataParsersAndWritersTest.kt) | LRC timestamp parser, ID3v2/M3U parsing and serialization |
+| `:core:database` | [YaazhDatabaseTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/YaazhDatabaseTest.kt), [EqualizerPresetDaoTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/EqualizerPresetDaoTest.kt), [SongDaoBatchAndDownloadsTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/SongDaoBatchAndDownloadsTest.kt), [SongDaoStatsJoinTest.kt](core/database/src/test/kotlin/com/sureshsoudararajan/yaazh/core/database/SongDaoStatsJoinTest.kt) | Room schema v4, `MIGRATION_2_3`/`3_4`, FTS4 triggers, built-in EQ preset write protection, batched deletes, SAF Downloads matching & `song_stats` joins |
+| `:core:datastore` | [LastPlaybackSessionTest.kt](core/datastore/src/test/kotlin/com/sureshsoudararajan/yaazh/core/datastore/LastPlaybackSessionTest.kt), [ResetPreferencesTest.kt](core/datastore/src/test/kotlin/com/sureshsoudararajan/yaazh/core/datastore/ResetPreferencesTest.kt), [WidgetThemeStyleDefaultTest.kt](core/datastore/src/test/kotlin/com/sureshsoudararajan/yaazh/core/datastore/WidgetThemeStyleDefaultTest.kt) | Session persistence, full preference reset, Accent Tint widget default |
+| `:core:model` | [AudioFormatTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/AudioFormatTest.kt), [DefaultEqualizerPresetsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/DefaultEqualizerPresetsTest.kt), [ThemeModelsTest.kt](core/model/src/test/kotlin/com/sureshsoudararajan/yaazh/core/model/ThemeModelsTest.kt) | Supported audio formats, 14 built-in EQ presets, theme models & transparency bounds |
+| `:core:ui` | [QrCodeGeneratorTest.kt](core/ui/src/test/kotlin/com/sureshsoudararajan/yaazh/core/ui/components/QrCodeGeneratorTest.kt), [ThemeDynamicColorTest.kt](core/ui/src/test/kotlin/com/sureshsoudararajan/yaazh/core/ui/theme/ThemeDynamicColorTest.kt) | UPI QR matrix encoding and custom background luminance contrast tokens |
+| `:domain` | [DomainContractsTest.kt](domain/src/test/kotlin/com/sureshsoudararajan/yaazh/domain/repository/DomainContractsTest.kt) | Domain use case / repository contracts |
+| `:data` | [LyricsSystemTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/lyrics/LyricsSystemTest.kt), [DataParsersAndWritersTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/repository/DataParsersAndWritersTest.kt), [LibraryHistorySerializationTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/repository/LibraryHistorySerializationTest.kt), [LibraryScanConcurrencyTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/repository/LibraryScanConcurrencyTest.kt), [RestoreQueueTest.kt](data/src/test/kotlin/com/sureshsoudararajan/yaazh/data/repository/RestoreQueueTest.kt) | Promo watermark filtering, 3-pass LRCLIB match scoring, ID3v2/FLAC/MP4 tag & lyrics reading/writing, single-flight scans, FIFO history serialization, queue restore |
+| `:feature:*` | [EqualizerViewModelTest.kt](feature/equalizer/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/equalizer/EqualizerViewModelTest.kt), [HomeViewModelTest.kt](feature/home/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/home/HomeViewModelTest.kt), [LibraryViewModelTest.kt](feature/library/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/library/LibraryViewModelTest.kt), [MetadataArtworkScalingTest.kt](feature/player/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/player/MetadataArtworkScalingTest.kt), [PlaylistViewModelTest.kt](feature/playlist/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/playlist/PlaylistViewModelTest.kt), [SearchViewModelTest.kt](feature/search/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/search/SearchViewModelTest.kt), [DynamicColorPolicyTest.kt](feature/settings/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/settings/DynamicColorPolicyTest.kt), [SettingsSectionDefaultsTest.kt](feature/settings/src/test/kotlin/com/sureshsoudararajan/yaazh/feature/settings/SettingsSectionDefaultsTest.kt) | Feature ViewModels, cover art downscaling, dynamic color policy, and collapsible settings defaults |
 
 ---
 
 ## Release Build Matrix (`v*` Tag)
 
-When pushing a `v*` tag (such as `v1.0.2`), [release.yml](.github/workflows/release.yml) builds and attaches all 8 release assets after `apksigner` signature verification:
+When pushing a `v*` tag (such as `v1.0.3`), [release.yml](.github/workflows/release.yml) builds and attaches all 14 release assets after `apksigner` signature verification:
 
-- **Signed Release APKs:** `yaazh-<tag>-arm64-v8a.apk`, `yaazh-<tag>-armeabi-v7a.apk`, `yaazh-<tag>-x86_64.apk`, `yaazh-<tag>-x86.apk`, `yaazh-<tag>-universal.apk`
-- **Debug APK:** `yaazh-<tag>-debug.apk` (single universal APK containing all 4 ABIs)
-- **Symbol Mapping & Checksums:** `yaazh-<tag>-mapping.txt`, `SHA256SUMS.txt`
+- **F-Droid Flavor Signed Release APKs (`fdroid`):** `yaazh-<tag>-fdroid-arm64-v8a.apk`, `yaazh-<tag>-fdroid-armeabi-v7a.apk`, `yaazh-<tag>-fdroid-x86_64.apk`, `yaazh-<tag>-fdroid-x86.apk`, `yaazh-<tag>-fdroid-universal.apk`
+- **Full Flavor Signed Release APKs (`full`):** `yaazh-<tag>-full-arm64-v8a.apk`, `yaazh-<tag>-full-armeabi-v7a.apk`, `yaazh-<tag>-full-x86_64.apk`, `yaazh-<tag>-full-x86.apk`, `yaazh-<tag>-full-universal.apk`
+- **Debug APK:** `yaazh-<tag>-debug.apk` (single universal `full` debug APK containing all 4 ABIs)
+- **Symbol Mappings & Checksums:** `yaazh-<tag>-fdroid-mapping.txt`, `yaazh-<tag>-full-mapping.txt`, `SHA256SUMS.txt`
+
+---
+
+## `v1.0.3` Fixes & Enhancements
+
+- **Phase 1 UX & Playback Fixes:** Synced Material You Dynamic Color toggle with preset selection and disabled below Android 12; added 35 ms lyrics-only position stream with smooth auto-scroll; added collapsible settings sections & unified `YaazhSettingsOptionGroup` cards; resumed widget cold start within Android 12+ foreground-service limits; kept playback alive on swipe from Recents; defaulted widget theme style to **Accent Tint**; disabled/greyed out boundary Previous/Next across player, mini player, notification, and widgets.
+- **F-Droid Compliance & Fastlane:** Split `fdroid`/`full` flavors, disabled APK `dependenciesInfo` & release `vcsInfo`, remapped C/C++ build paths (`-ffile-prefix-map`) + FFmpeg SHA-256 verification, defaulted online LRCLIB lookup to **OFF** with opt-in confirmation & custom server URL support, pinned Gradle wrapper SHA-256, and added Fastlane app icon, screenshots, and monochrome adaptive icon layers.
+- **Audit Hardening & CI Coverage:** Added Room v4 `MIGRATION_3_4` FTS4 triggers, built-in EQ preset write protection, streaming ID3v2/FLAC tag-write safeguards, trailing MP4 embedded lyrics parsing, SAF sidecar & collision-free IDs, JNI/OOM guards, TalkBack accessibility & custom background contrast fixes, and updated CI/Release workflows to run full-module tests (including `:domain` and `:app` flavors) plus per-flavor lint.
 
 ---
 

@@ -21,7 +21,7 @@ Yaazh is an open-source, offline-first local music player. Because users open un
    - `MainActivity` accepts `ACTION_VIEW` intents strictly for `file` / `content` schemes with `audio/*` MIME types.
 
 4. **Scoped Runtime Permissions:**
-   - Audio access (`READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE`), Media Notifications (`POST_NOTIFICATIONS`), Nearby Bluetooth Devices (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` with `usesPermissionFlags="neverForLocation"`), and optional All Files Access (`MANAGE_EXTERNAL_STORAGE`) are requested strictly for their documented user-facing purpose.
+   - Audio access (`READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE`), Media Notifications (`POST_NOTIFICATIONS`), Nearby Bluetooth Devices (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` with `usesPermissionFlags="neverForLocation"`), and optional All Files Access (`MANAGE_EXTERNAL_STORAGE` in the GitHub `full` flavor only; omitted in `fdroid`) are requested strictly for their documented user-facing purpose.
 
 5. **Signed Release Verification:**
    - Every official GitHub release binary is verified via `apksigner verify --print-certs` and published with a sorted `SHA256SUMS.txt` digest manifest ([.github/workflows/release.yml](.github/workflows/release.yml)).
@@ -32,7 +32,7 @@ Yaazh is an open-source, offline-first local music player. Because users open un
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.0.x` | Yes | Current release (`v1.0.2`) on `main` with active maintenance |
+| `1.0.x` | Yes | Current release (`v1.0.3`) on `main` with active maintenance |
 
 ---
 

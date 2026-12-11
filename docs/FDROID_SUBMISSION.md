@@ -28,7 +28,7 @@ This document summarizes **Yaazh**'s F-Droid build configuration, clean-room FFm
 
 ## 3. Draft `fdroiddata` Recipe (`metadata/com.sureshsoudararajan.yaazh.yml`)
 
-Update `<versionName>`, `<versionCode>`, and `commit:` to match the tagged release once merged to `main`:
+Reference `fdroiddata` recipe aligned with release **`v1.0.3`** (`versionCode: 4`):
 
 ```yaml
 Categories:
@@ -48,9 +48,9 @@ RepoType: git
 Repo: https://github.com/sureshsoudararajan/Yaazh.git
 
 Builds:
-  - versionName: <versionName>
-    versionCode: <versionCode>
-    commit: v<versionName>
+  - versionName: '1.0.3'
+    versionCode: 4
+    commit: v1.0.3
     subdir: app
     gradle:
       - fdroid
@@ -65,8 +65,8 @@ Builds:
 
 AutoUpdateMode: Version v%v
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: <versionName>
-CurrentVersionCode: <versionCode>
+CurrentVersion: '1.0.3'
+CurrentVersionCode: 4
 ```
 
 ---
@@ -75,6 +75,5 @@ CurrentVersionCode: <versionCode>
 
 1. **Public repo age:** Initial public commit (`15d3ae0`) was authored `2026-12-02`; F-Droid's Inclusion Policy typically expects ~3 months of public development history (eligible ~`2027-03-02`).
 2. **Release prep on `main`:**
-   - Merge `fdroid-prep` into `main`.
-   - Bump `versionCode` and `versionName` in `app/build.gradle.kts` (e.g., `4` / `1.0.3`), add `fastlane/metadata/android/en-US/changelogs/4.txt` (≤ 500 characters), update `CHANGELOG.md`, and push tag `v1.0.3`.
+   - Merge `fdroid-prep` into `main`, verify CI, and tag `v1.0.3` (`versionCode: 4`, `fastlane/metadata/android/en-US/changelogs/4.txt`, and `CHANGELOG.md` updated).
 3. **Clean `fdroidserver` check:** Run `fdroid lint`, `fdroid checkupdates`, and `fdroid build -v -l com.sureshsoudararajan.yaazh` locally before opening the `fdroiddata` merge request.

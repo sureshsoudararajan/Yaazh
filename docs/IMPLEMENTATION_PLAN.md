@@ -1,6 +1,6 @@
 # Yaazh Implementation Plan & Release Status
 
-All 9 implementation phases plus `v1.0.0–v1.0.2` polish and stability fixes are complete:
+All 9 implementation phases plus `v1.0.0–v1.0.3` polish, F-Droid flavor isolation, and stability/audit fixes are complete:
 
 ## 1. Foundation (`app`, `core:*`, `domain`, `data`, `feature:*`)
 - Gradle Kotlin DSL + Version Catalog (`gradle/libs.versions.toml`), Hilt DI, Material 3 theme engine (12 presets, Light / Dark / System / AMOLED Black, Material You dynamic color, custom colors), bottom navigation shell (`Home`, `Library`, `Playlists`, `Settings`) with top Search entry and Fetch Lyrics shortcut, persistent `MiniPlayerBar`, and DataStore preferences.
