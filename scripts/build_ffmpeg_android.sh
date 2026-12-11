@@ -131,7 +131,7 @@ build_abi() {
         --ranlib="${RANLIB}" \
         --strip="${STRIP}" \
         --sysroot="${TOOLCHAIN}/sysroot" \
-        --extra-cflags="-O3 -fPIC -DANDROID" \
+        --extra-cflags="-O3 -fPIC -DANDROID -ffile-prefix-map=${ROOT_DIR}=. -ffile-prefix-map=${SRC_DIR}=ffmpeg-src -ffile-prefix-map=${BUILD_DIR}=ffmpeg-build" \
         --extra-ldflags="-Wl,-z,max-page-size=16384" \
         ${EXTRA_FLAGS} \
         "${COMMON_FLAGS[@]}"

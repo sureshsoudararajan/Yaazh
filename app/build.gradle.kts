@@ -64,6 +64,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo.include = false
             signingConfigs.findByName("release")?.takeIf { it.storeFile != null }?.let {
                 signingConfig = it
             }

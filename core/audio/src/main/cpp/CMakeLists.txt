@@ -47,3 +47,5 @@ else()
     target_link_options(yaazh_ffmpeg PRIVATE "-Wl,-z,max-page-size=16384")
     target_link_libraries(yaazh_ffmpeg log android)
 endif()
+
+target_compile_options(yaazh_ffmpeg PRIVATE "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.")
