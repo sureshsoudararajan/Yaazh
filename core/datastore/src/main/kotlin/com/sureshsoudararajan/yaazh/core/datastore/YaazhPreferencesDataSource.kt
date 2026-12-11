@@ -34,8 +34,11 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -442,7 +445,11 @@ class YaazhPreferencesDataSource @Inject constructor(
     }
 
     suspend fun resetAll() {
-        dataStore.edit { it.clear() }
+        resetPreferencesAndPositionPrefs(
+            clearDataStore = { dataStore.edit { it.clear() } },
+            clearPositionPrefs = { clearLastPlaybackPosition() },
+            ioDispatcher = Dispatchers.IO,
+        )
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
@@ -469,4 +476,15 @@ internal fun decodeQueueIds(raw: String?): List<Long> {
     if (raw.isNullOrBlank()) return emptyList()
     return raw.split(',')
         .mapNotNull { token -> token.trim().toLongOrNull()?.takeIf { it > 0L } }
+}
+
+internal suspend inline fun resetPreferencesAndPositionPrefs(
+    crossinline clearDataStore: suspend () -> Unit,
+    crossinline clearPositionPrefs: () -> Unit,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    clearDataStore()
+    withContext(ioDispatcher) {
+        clearPositionPrefs()
+    }
 }
