@@ -390,4 +390,58 @@ class DataParsersAndWritersTest {
         assertTrue(a1 != otherAlbumArtist)
         assertTrue(a1 != artistId)
     }
+
+    @Test
+    fun `bounded stream helpers reject oversized HTTP and LRC streams`() {
+        val over = ByteArray(65) { 'a'.code.toByte() }
+        var threw = false
+        try {
+            com.sureshsoudararajan.yaazh.data.lyrics.HttpUrlConnectionLyricsHttpClient.readStreamBoundedUtf8(
+                stream = java.io.ByteArrayInputStream(over),
+                maxBytes = 64,
+                throwOnOverflow = true,
+            )
+        } catch (_: java.io.IOException) {
+            threw = true
+        }
+        assertTrue("Expected IOException when HTTP 2xx stream exceeds maxBytes", threw)
+
+        val errTruncated = com.sureshsoudararajan.yaazh.data.lyrics.HttpUrlConnectionLyricsHttpClient.readStreamBoundedUtf8(
+            stream = java.io.ByteArrayInputStream(over),
+            maxBytes = 32,
+            throwOnOverflow = false,
+        )
+        assertEquals(32, errTruncated.length)
+
+        org.junit.Assert.assertNull(LyricsRepositoryImpl.readStreamWithLimit(java.io.ByteArrayInputStream(over), maxBytes = 64))
+        assertEquals(65, LyricsRepositoryImpl.readStreamWithLimit(java.io.ByteArrayInputStream(over), maxBytes = 65)?.size)
+    }
+
+    @Test
+    fun `LrclibLyricsProvider propagates CancellationException instead of turning it into NetworkError`() {
+        kotlinx.coroutines.runBlocking {
+            val cancellingClient = object : com.sureshsoudararajan.yaazh.data.lyrics.LyricsHttpClient {
+                override suspend fun get(
+                    url: String,
+                    headers: Map<String, String>,
+                ): com.sureshsoudararajan.yaazh.data.lyrics.LyricsHttpResponse {
+                    throw kotlinx.coroutines.CancellationException("cancelled by caller")
+                }
+            }
+            val provider = com.sureshsoudararajan.yaazh.data.lyrics.LrclibLyricsProvider(cancellingClient)
+            var cancelled = false
+            try {
+                provider.fetchByTags(
+                    com.sureshsoudararajan.yaazh.domain.repository.LyricsQuery(
+                        title = "Track",
+                        artist = "Artist",
+                        durationSec = 180,
+                    ),
+                )
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+            }
+            assertTrue("Expected CancellationException to propagate", cancelled)
+        }
+    }
 }

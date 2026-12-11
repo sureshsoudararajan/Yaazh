@@ -33,6 +33,7 @@ import com.sureshsoudararajan.yaazh.domain.repository.LyricsProviderResult
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsQuery
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -167,8 +168,10 @@ class LyricsRepositoryImpl @Inject constructor(
                         "Only .lrc or .txt lyrics files are supported (selected: ${fileName.ifBlank { "unknown" }})",
                     )
                 }
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: return@withContext AppResult.Error("Unable to read selected file")
+                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    readStreamWithLimit(stream, MAX_LRC_IMPORT_BYTES)
+                        ?: return@withContext AppResult.Error("Selected lyrics file is too large (max 1 MB)")
+                } ?: return@withContext AppResult.Error("Unable to read selected file")
                 val raw = EnhancedLrcParser.decodeBytes(bytes)
                 val parsed = EnhancedLrcParser.parse(
                     songId = songId,
@@ -207,6 +210,7 @@ class LyricsRepositoryImpl @Inject constructor(
                 )
                 AppResult.Success(parsed)
             }.getOrElse { err ->
+                if (err is CancellationException) throw err
                 AppResult.Error(err.localizedMessage ?: "Failed to import lyrics file", err)
             }
         }
@@ -268,6 +272,7 @@ class LyricsRepositoryImpl @Inject constructor(
             val results = lyricsProvider.search(query)
             AppResult.Success(results)
         }.getOrElse { err ->
+            if (err is CancellationException) throw err
             AppResult.Error("Unable to reach LRCLIB. Check your connection.", err)
         }
     }
@@ -829,6 +834,24 @@ class LyricsRepositoryImpl @Inject constructor(
         const val SOURCE_MANUAL = "manual"
         const val SOURCE_NEGATIVE = "negative"
         const val NEGATIVE_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+        const val MAX_LRC_IMPORT_BYTES = 1024 * 1024
+
+        internal fun readStreamWithLimit(
+            stream: java.io.InputStream,
+            maxBytes: Int = MAX_LRC_IMPORT_BYTES,
+        ): ByteArray? {
+            val buf = ByteArray(8192)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+            return out.toByteArray()
+        }
     }
 }
 

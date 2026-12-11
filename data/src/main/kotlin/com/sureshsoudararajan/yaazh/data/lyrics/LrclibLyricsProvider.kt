@@ -4,6 +4,7 @@ import com.sureshsoudararajan.yaazh.core.model.LyricsSearchCandidate
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsProvider
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsProviderResult
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsQuery
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -38,8 +39,13 @@ class HttpUrlConnectionLyricsHttpClient @Inject constructor() : LyricsHttpClient
                 }
                 val response = try {
                     val code = conn.responseCode
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    val isOk = code in 200..299
+                    val stream = if (isOk) conn.inputStream else conn.errorStream
+                    val body = readStreamBoundedUtf8(
+                        stream = stream,
+                        maxBytes = if (isOk) MAX_HTTP_BODY_BYTES else MAX_ERROR_BODY_BYTES,
+                        throwOnOverflow = isOk,
+                    )
                     LyricsHttpResponse(statusCode = code, body = body)
                 } finally {
                     conn.disconnect()
@@ -60,8 +66,39 @@ class HttpUrlConnectionLyricsHttpClient @Inject constructor() : LyricsHttpClient
         throw lastError ?: IOException("Network failure")
     }
 
-    private companion object {
+    internal companion object {
         const val TIMEOUT_MS = 10_000
+        const val MAX_HTTP_BODY_BYTES = 1024 * 1024
+        const val MAX_ERROR_BODY_BYTES = 64 * 1024
+
+        internal fun readStreamBoundedUtf8(
+            stream: java.io.InputStream?,
+            maxBytes: Int,
+            throwOnOverflow: Boolean,
+        ): String {
+            if (stream == null) return ""
+            stream.use { input ->
+                val buf = ByteArray(8192)
+                val out = java.io.ByteArrayOutputStream()
+                var total = 0
+                while (true) {
+                    val remaining = maxBytes - total
+                    val toRead = if (throwOnOverflow) buf.size else minOf(buf.size, remaining.coerceAtLeast(0))
+                    if (!throwOnOverflow && toRead == 0) break
+                    val read = input.read(buf, 0, toRead)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        if (throwOnOverflow) {
+                            throw IOException("LRCLIB response exceeds $maxBytes byte limit")
+                        }
+                        break
+                    }
+                    out.write(buf, 0, read)
+                }
+                return out.toString(Charsets.UTF_8.name())
+            }
+        }
     }
 }
 
@@ -97,6 +134,8 @@ class LrclibLyricsProvider @Inject constructor(
 
             val withArtistCandidates = try {
                 searchInternal(query, headers)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
             }
@@ -110,6 +149,8 @@ class LrclibLyricsProvider @Inject constructor(
             val titleOnlyQuery = query.copy(artist = "", album = "", freeTextFallbackQuery = query.title)
             val titleOnlyCandidates = try {
                 searchByFreeText(query.title, headers)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
             }
@@ -144,6 +185,8 @@ class LrclibLyricsProvider @Inject constructor(
                 val twoWords = titleWords.take(2).joinToString(" ")
                 val twoWordCandidates = try {
                     searchByFreeText(twoWords, headers)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
                 }
@@ -167,6 +210,8 @@ class LrclibLyricsProvider @Inject constructor(
         } else if (query.freeTextFallbackQuery.isNotBlank()) {
             val freeCandidates = try {
                 searchByFreeText(query.freeTextFallbackQuery, headers)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return LyricsProviderResult.NetworkError("Unable to reach LRCLIB", e)
             }
@@ -225,6 +270,8 @@ class LrclibLyricsProvider @Inject constructor(
         val url = "$BASE_URL/api/get?$params"
         val resp = try {
             httpClient.get(url, headers)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return LyricsProviderResult.NetworkError("LRCLIB timeout or network error", e)
         }
