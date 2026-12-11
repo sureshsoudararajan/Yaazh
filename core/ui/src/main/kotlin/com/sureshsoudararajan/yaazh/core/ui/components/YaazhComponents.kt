@@ -107,6 +107,7 @@ fun MiniPlayerBar(
     onNext: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onDisabledNext: () -> Unit = {},
 ) {
     val song = playbackState.currentSong ?: return
     val compact = LocalAppearancePreferences.current.miniPlayerCompact
@@ -157,16 +158,26 @@ fun MiniPlayerBar(
                         )
                     }
                 }
+                val canSkipNext = playbackState.canSkipNext
                 IconButton(onClick = onTogglePlayPause) {
                     Icon(
                         imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                     )
                 }
-                IconButton(onClick = onNext) {
+                IconButton(
+                    onClick = {
+                        if (canSkipNext) onNext() else onDisabledNext()
+                    },
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next track",
+                        contentDescription = if (canSkipNext) "Next track" else "Next track (disabled)",
+                        tint = if (canSkipNext) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        },
                     )
                 }
             }

@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(yaazh_ffmpeg LANGUAGES CXX)
 
+option(YAAZH_REQUIRE_FFMPEG "Fail build if prebuilt FFmpeg headers and shared libraries are missing" OFF)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -35,6 +37,9 @@ if(EXISTS "${FFMPEG_ROOT}/include/libavcodec/avcodec.h")
         android
     )
 else()
+    if(YAAZH_REQUIRE_FFMPEG)
+        message(FATAL_ERROR "Yaazh: FFmpeg headers/libraries not found at ${FFMPEG_ROOT}. Run ./scripts/build_ffmpeg_android.sh first.")
+    endif()
     message(WARNING "Yaazh: FFmpeg headers not found at ${FFMPEG_ROOT}; building stub library.")
     add_library(yaazh_ffmpeg SHARED yaazh_ffmpeg_jni.cpp)
     target_compile_options(yaazh_ffmpeg PRIVATE -O3)

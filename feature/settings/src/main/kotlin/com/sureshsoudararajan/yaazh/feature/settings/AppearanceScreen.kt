@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import kotlin.math.roundToInt
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhSettingsOptionGroup
+import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorActive
+import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorSupported
 import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
 import com.sureshsoudararajan.yaazh.core.model.ArtworkShape
 import com.sureshsoudararajan.yaazh.core.model.HomeSection
@@ -74,8 +80,23 @@ fun AppearanceRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val appearance = state.appearance
-    var showHomeSectionsDialog by remember { mutableStateOf(false) }
-    var showCategoriesDialog by remember { mutableStateOf(false) }
+    var showHomeSectionsDialog by rememberSaveable { mutableStateOf(false) }
+    var showCategoriesDialog by rememberSaveable { mutableStateOf(false) }
+    var themeModeExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.APPEARANCE_THEME_MODE))
+    }
+    var colorPresetsExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.APPEARANCE_COLOR_PRESETS))
+    }
+    var layoutExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.APPEARANCE_LAYOUT))
+    }
+    var visualsExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.APPEARANCE_VISUALS))
+    }
+    var widgetsExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.APPEARANCE_WIDGETS))
+    }
 
     Scaffold(
         modifier = modifier,
@@ -100,17 +121,12 @@ fun AppearanceRoute(
         ) {
             // 1. Theme Mode
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Theme Mode",
+                    expanded = themeModeExpanded,
+                    onToggleExpanded = { themeModeExpanded = !themeModeExpanded },
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Theme Mode",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    YaazhSettingsOptionGroup(title = "Brightness & Contrast") {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -129,30 +145,28 @@ fun AppearanceRoute(
 
             // 2. Color Presets 2-column grid (Nizhal style)
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Color Presets",
+                    expanded = colorPresetsExpanded,
+                    onToggleExpanded = { colorPresetsExpanded = !colorPresetsExpanded },
+                    contentSpacing = 12.dp,
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Color Presets",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    val supportsDynamicColor = isDynamicColorSupported()
+                    val dynamicColorActive = isDynamicColorActive(appearance)
+                    YaazhSettingsOptionGroup(title = "Theme Palette", contentSpacing = 10.dp) {
                         ThemePreset.entries.chunked(2).forEach { row ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 row.forEach { preset ->
-                                    val selected = appearance.themePreset == preset
+                                    val selected = appearance.themePreset == preset && !dynamicColorActive
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.primaryContainer
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -191,18 +205,34 @@ fun AppearanceRoute(
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
+                    }
+                    YaazhSettingsOptionGroup(title = "System Wallpaper") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = "Dynamic Color (Material You)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dynamic Color (Material You)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (supportsDynamicColor) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                if (!supportsDynamicColor) {
+                                    Text(
+                                        text = "Requires Android 12 or higher",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Switch(
-                                checked = appearance.dynamicColorEnabled,
+                                checked = dynamicColorActive,
                                 onCheckedChange = viewModel::setDynamicColor,
+                                enabled = supportsDynamicColor,
                             )
                         }
                     }
@@ -211,17 +241,12 @@ fun AppearanceRoute(
 
             // 3. Player & Library Layout Card
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Player & Library Layout",
+                    expanded = layoutExpanded,
+                    onToggleExpanded = { layoutExpanded = !layoutExpanded },
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Player & Library Layout",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    YaazhSettingsOptionGroup(title = "Player Screen") {
                         Text("Now Playing Layout", style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NowPlayingLayout.entries.forEach { layout ->
@@ -232,7 +257,7 @@ fun AppearanceRoute(
                                 )
                             }
                         }
-
+                        YaazhDivider()
                         Text("Album Artwork Shape", style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ArtworkShape.entries.forEach { shape ->
@@ -243,7 +268,9 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Library Grid & Density") {
                         Text("Grid Columns: ${appearance.gridColumns}", style = MaterialTheme.typography.bodyMedium)
                         Slider(
                             value = appearance.gridColumns.toFloat(),
@@ -251,7 +278,7 @@ fun AppearanceRoute(
                             valueRange = 2f..4f,
                             steps = 1,
                         )
-
+                        YaazhDivider()
                         Text("List Density", style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ListDensity.entries.forEach { density ->
@@ -262,20 +289,26 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Display & Effects", contentSpacing = 8.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Compact Mini Player", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.miniPlayerCompact, onCheckedChange = viewModel::setMiniPlayerCompact)
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Smooth Animations", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.animationsEnabled, onCheckedChange = viewModel::setAnimationsEnabled)
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Artwork Blur Effects", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.blurEffectsEnabled, onCheckedChange = viewModel::setBlurEffectsEnabled)
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Visible Sections & Tabs") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = { showHomeSectionsDialog = true }, modifier = Modifier.weight(1f)) {
                                 Text("Home Sections (${appearance.visibleHomeSections.size})")
@@ -290,21 +323,12 @@ fun AppearanceRoute(
 
             // 4. Now Playing Artwork & Wave Styles (12 artwork + 6 progress wave bars)
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Now Playing Visuals",
+                    expanded = visualsExpanded,
+                    onToggleExpanded = { visualsExpanded = !visualsExpanded },
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Now Playing Visuals",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "Artwork Animation (${ArtworkPlayerStyle.entries.size} styles)",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                    YaazhSettingsOptionGroup(title = "Artwork Animation (${ArtworkPlayerStyle.entries.size} styles)") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(ArtworkPlayerStyle.entries) { style ->
                                 FilterChip(
@@ -314,11 +338,8 @@ fun AppearanceRoute(
                                 )
                             }
                         }
-
-                        Text(
-                            text = "Progress Wave Bar (${ProgressBarStyle.entries.size} styles)",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                    }
+                    YaazhSettingsOptionGroup(title = "Progress Wave Bar (${ProgressBarStyle.entries.size} styles)") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(ProgressBarStyle.entries) { style ->
                                 FilterChip(
@@ -334,17 +355,12 @@ fun AppearanceRoute(
 
             // 5. Home Screen Widget Customization
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Home Screen Widgets",
+                    expanded = widgetsExpanded,
+                    onToggleExpanded = { widgetsExpanded = !widgetsExpanded },
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Home Screen Widgets",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    YaazhSettingsOptionGroup(title = "Style & Controls", contentSpacing = 8.dp) {
                         Text("Widget Theme Style", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -358,14 +374,19 @@ fun AppearanceRoute(
                                 )
                             }
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Show Album Name on Large Widget", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.widgetShowAlbum, onCheckedChange = viewModel::setWidgetShowAlbum)
                         }
+                        YaazhDivider()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Show Previous Track Button", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = appearance.widgetShowPreviousButton, onCheckedChange = viewModel::setWidgetShowPreviousButton)
                         }
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Shape & Opacity", contentSpacing = 8.dp) {
                         Text("Widget Corner Radius: ${appearance.widgetCornerRadiusDp} dp", style = MaterialTheme.typography.bodyMedium)
                         Slider(
                             value = appearance.widgetCornerRadiusDp.toFloat(),
@@ -373,6 +394,7 @@ fun AppearanceRoute(
                             valueRange = 0f..32f,
                             steps = 7,
                         )
+                        YaazhDivider()
                         Text(
                             text = "Widget Transparency: ${appearance.widgetTransparencyPercent}%",
                             style = MaterialTheme.typography.bodyMedium,
@@ -387,6 +409,9 @@ fun AppearanceRoute(
                             onValueChange = { viewModel.setWidgetTransparencyPercent(it.roundToInt()) },
                             valueRange = 1f..100f,
                         )
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Widget Sync") {
                         OutlinedButton(
                             onClick = viewModel::refreshWidgets,
                             modifier = Modifier.fillMaxWidth(),

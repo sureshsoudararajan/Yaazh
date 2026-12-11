@@ -1,5 +1,10 @@
 package com.sureshsoudararajan.yaazh.feature.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Info
@@ -45,16 +51,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.common.Formatters
 import com.sureshsoudararajan.yaazh.core.model.AudioEnginePreference
@@ -62,7 +74,10 @@ import com.sureshsoudararajan.yaazh.core.model.AudioFocusBehavior
 import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
 import com.sureshsoudararajan.yaazh.core.ui.ProjectMetadata
 import com.sureshsoudararajan.yaazh.core.ui.components.SupportDeveloperCard
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhSettingsOptionGroup
+import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorActive
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,10 +94,42 @@ fun SettingsRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    var showResetDialog by remember { mutableStateOf(false) }
-    var showDecoderDialog by remember { mutableStateOf(false) }
-    var showStatsDialog by remember { mutableStateOf(false) }
+    fun readIgnoringBatteryOptimizations(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+    }
+    var ignoringBatteryOptimizations by remember { mutableStateOf(readIgnoringBatteryOptimizations()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ignoringBatteryOptimizations = readIgnoringBatteryOptimizations()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var showResetDialog by rememberSaveable { mutableStateOf(false) }
+    var showDecoderDialog by rememberSaveable { mutableStateOf(false) }
+    var showStatsDialog by rememberSaveable { mutableStateOf(false) }
+    var playbackExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.PLAYBACK_ENGINE))
+    }
+    var lyricsExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.LYRICS_LRCLIB))
+    }
+    var libraryExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.LIBRARY_STORAGE))
+    }
+    var supportExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.SUPPORT_DEVELOPER))
+    }
+    var diagnosticsExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.DIAGNOSTICS_RESET_ABOUT))
+    }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize()
@@ -127,8 +174,13 @@ fun SettingsRoute(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium)
+                            val activeThemeLabel = if (isDynamicColorActive(state.appearance)) {
+                                "Dynamic Color"
+                            } else {
+                                state.appearance.themePreset.displayName
+                            }
                             Text(
-                                text = "${state.appearance.themeMode.displayName} • ${state.appearance.themePreset.displayName}",
+                                text = "${state.appearance.themeMode.displayName} • $activeThemeLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -168,25 +220,13 @@ fun SettingsRoute(
 
             // 3. Playback & Audio Engine Card
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Playback & Audio Engine",
+                    expanded = playbackExpanded,
+                    onToggleExpanded = { playbackExpanded = !playbackExpanded },
+                    icon = Icons.Rounded.PlayCircle,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PlayCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Playback & Audio Engine",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
+                    YaazhSettingsOptionGroup(title = "Audio Engine") {
                         Text("Decoder Engine", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -205,23 +245,29 @@ fun SettingsRoute(
                                 )
                             }
                         }
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Playback Behavior", contentSpacing = 8.dp) {
                         SettingSwitchRow(
                             title = "Gapless Playback",
                             checked = state.playback.gaplessPlayback,
                             onCheckedChange = viewModel::setGaplessPlayback,
                         )
+                        YaazhDivider()
                         SettingSwitchRow(
                             title = "Remember Last Playback Position",
                             checked = state.playback.rememberLastPosition,
                             onCheckedChange = viewModel::setRememberLastPosition,
                         )
+                        YaazhDivider()
                         SettingSwitchRow(
                             title = "Shake to Skip Track",
                             checked = state.playback.shakeToSkipEnabled,
                             onCheckedChange = viewModel::setShakeToSkip,
                         )
+                    }
 
+                    YaazhSettingsOptionGroup(title = "Focus & Headset", contentSpacing = 8.dp) {
                         Text("Audio Focus Behavior", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -235,7 +281,7 @@ fun SettingsRoute(
                                 )
                             }
                         }
-
+                        YaazhDivider()
                         Text("Headset Plug/Unplug Behavior", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -255,24 +301,13 @@ fun SettingsRoute(
 
             // 3b. Lyrics Card (LRCLIB online toggle, prefer synced, cache clear, batch job)
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Lyrics & LRCLIB",
+                    expanded = lyricsExpanded,
+                    onToggleExpanded = { lyricsExpanded = !lyricsExpanded },
+                    icon = Icons.Rounded.Lyrics,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Lyrics & LRCLIB",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                    YaazhSettingsOptionGroup(title = "Online Lookup & Format", contentSpacing = 8.dp) {
                         SettingSwitchRow(
                             title = "Fetch Lyrics Online (LRCLIB)",
                             checked = state.playback.fetchLyricsOnline,
@@ -283,11 +318,15 @@ fun SettingsRoute(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        YaazhDivider()
                         SettingSwitchRow(
                             title = "Prefer Synced Lyrics (.LRC)",
                             checked = state.playback.preferSyncedLyrics,
                             onCheckedChange = viewModel::setPreferSyncedLyrics,
                         )
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Cache & Library Batch") {
                         val batch = state.lyricsBatchProgress
                         if (batch.isRunning) {
                             LinearProgressIndicator(
@@ -339,29 +378,19 @@ fun SettingsRoute(
 
             // 4. Library, Storage & Cache Management Card
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Library & Storage",
+                    expanded = libraryExpanded,
+                    onToggleExpanded = { libraryExpanded = !libraryExpanded },
+                    icon = Icons.Rounded.LibraryMusic,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Library & Storage",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                    YaazhSettingsOptionGroup(title = "Scanning & Library") {
                         SettingSwitchRow(
                             title = "Auto-scan Library on Startup",
                             checked = state.playback.autoScanOnStartup,
                             onCheckedChange = viewModel::setAutoScanOnStartup,
                         )
+                        YaazhDivider()
                         Text(
                             text = "Large Audio File Threshold: ${state.playback.largeFileThresholdMb} MB",
                             style = MaterialTheme.typography.bodyMedium,
@@ -387,8 +416,9 @@ fun SettingsRoute(
                                 Text("Stats")
                             }
                         }
+                    }
 
-                        YaazhDivider()
+                    YaazhSettingsOptionGroup(title = "Storage Cache") {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
@@ -411,6 +441,8 @@ fun SettingsRoute(
             // 5. Support the Developer (UPI QR + GitHub Sponsors, matching Nizhal)
             item {
                 SupportDeveloperCard(
+                    expanded = supportExpanded,
+                    onToggleExpanded = { supportExpanded = !supportExpanded },
                     onStatusMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },
@@ -419,18 +451,20 @@ fun SettingsRoute(
 
             // 6. Diagnostics, Reset & About Card (matching Nizhal)
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Diagnostics, Reset & About",
+                    expanded = diagnosticsExpanded,
+                    onToggleExpanded = { diagnosticsExpanded = !diagnosticsExpanded },
+                    icon = Icons.Rounded.Tune,
+                    contentSpacing = 10.dp,
                 ) {
-                    Column {
+                    YaazhSettingsOptionGroup(title = "System & Diagnostics", contentSpacing = 0.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showDecoderDialog = true }
-                                .padding(16.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
@@ -454,8 +488,42 @@ fun SettingsRoute(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable {
+                                    val batterySettings = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    val appDetails = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    runCatching { context.startActivity(batterySettings) }
+                                        .onFailure { runCatching { context.startActivity(appDetails) } }
+                                }
+                                .padding(vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Background Battery Usage", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (ignoringBatteryOptimizations) {
+                                        "Unrestricted (keeps music playing when swiped from recents)"
+                                    } else {
+                                        "Optimized — set to Unrestricted if music stops on swipe (Motorola/OEM)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+                        }
+                    }
+
+                    YaazhSettingsOptionGroup(title = "Preferences & App", contentSpacing = 0.dp) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
                                 .clickable { showResetDialog = true }
-                                .padding(16.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
@@ -474,7 +542,7 @@ fun SettingsRoute(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(onClick = onOpenAbout)
-                                .padding(16.dp),
+                                .padding(vertical = 8.dp),
                         ) {
                             Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))

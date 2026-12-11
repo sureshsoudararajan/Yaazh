@@ -5,7 +5,6 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,8 +29,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.History
@@ -58,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +69,9 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sureshsoudararajan.yaazh.core.ui.ProjectMetadata
 import com.sureshsoudararajan.yaazh.core.ui.components.SupportDeveloperCard
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhCollapsibleSectionCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
+import com.sureshsoudararajan.yaazh.core.ui.components.YaazhSettingsOptionGroup
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -112,8 +112,22 @@ fun AboutRoute(
         if (ts > 0L) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ts)) else "—"
     }
 
-    var licensesExpanded by remember { mutableStateOf(false) }
-    var showDecoderDialog by remember { mutableStateOf(false) }
+    var buildExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.ABOUT_BUILD_METADATA))
+    }
+    var privacyExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.ABOUT_PRIVACY_CHANGELOG))
+    }
+    var linksExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.ABOUT_LINKS))
+    }
+    var licensesExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.ABOUT_LICENSES))
+    }
+    var supportExpanded by rememberSaveable {
+        mutableStateOf(SettingsSectionDefaults.defaultExpanded(SettingsSectionDefaults.SUPPORT_DEVELOPER))
+    }
+    var showDecoderDialog by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -227,12 +241,14 @@ fun AboutRoute(
 
             // Build & Metadata Card
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Build & Metadata",
+                    expanded = buildExpanded,
+                    onToggleExpanded = { buildExpanded = !buildExpanded },
+                    icon = Icons.Rounded.History,
+                    contentSpacing = 10.dp,
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    YaazhSettingsOptionGroup(title = "Application & Build", contentSpacing = 8.dp) {
                         MetadataLine("Version", versionName)
                         MetadataLine("Build Number", versionCode.toString(), mono = true)
                         MetadataLine("Build Type", buildType, mono = true)
@@ -246,28 +262,21 @@ fun AboutRoute(
 
             // Privacy & Changelog
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Privacy Policy & Changelog",
+                    expanded = privacyExpanded,
+                    onToggleExpanded = { privacyExpanded = !privacyExpanded },
+                    icon = Icons.Rounded.Security,
+                    contentSpacing = 10.dp,
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Privacy Policy", style = MaterialTheme.typography.titleMedium)
-                        }
+                    YaazhSettingsOptionGroup(title = "Privacy Policy", contentSpacing = 8.dp) {
                         Text(
                             text = "Local music playback and library management work 100% offline with zero ads, analytics, or telemetry. Yaazh never uploads your audio files or listening history; INTERNET permission is used strictly for optional LRCLIB (lrclib.net) lyrics fetching.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        YaazhDivider()
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Changelog", style = MaterialTheme.typography.titleMedium)
-                        }
+                    }
+                    YaazhSettingsOptionGroup(title = "Release Highlights", contentSpacing = 8.dp) {
                         Text(
                             text = "v$versionName ($buildType): Material 3 theme engine, Media3 + LGPL FFmpeg 7.1.1 native decoding, MediaStore + SAF library scanner, synchronized LRC & LRCLIB lyrics, ID3/FLAC tag editor, native RemoteViews widgets, and UPI sponsor support.",
                             style = MaterialTheme.typography.bodySmall,
@@ -279,12 +288,14 @@ fun AboutRoute(
 
             // Project Links
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Project Links",
+                    expanded = linksExpanded,
+                    onToggleExpanded = { linksExpanded = !linksExpanded },
+                    icon = Icons.Rounded.Code,
+                    contentSpacing = 10.dp,
                 ) {
-                    Column {
+                    YaazhSettingsOptionGroup(title = "Repository & Community", contentSpacing = 0.dp) {
                         AboutLinkRow(Icons.Rounded.Code, "Source Code", ProjectMetadata.REPOSITORY_GIT_URL) {
                             openUrl(ProjectMetadata.REPOSITORY_URL)
                         }
@@ -310,53 +321,29 @@ fun AboutRoute(
 
             // Third-Party Licenses & Acknowledgements
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.fillMaxWidth(),
+                YaazhCollapsibleSectionCard(
+                    title = "Open-Source Libraries & Acknowledgements",
+                    expanded = licensesExpanded,
+                    onToggleExpanded = { licensesExpanded = !licensesExpanded },
+                    icon = Icons.Rounded.Favorite,
+                    contentSpacing = 10.dp,
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable { licensesExpanded = !licensesExpanded },
-                        ) {
-                            Icon(Icons.Rounded.Favorite, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
+                    YaazhSettingsOptionGroup(title = "Third-Party Components", contentSpacing = 6.dp) {
+                        val libs = listOf(
+                            "FFmpeg 7.1.1 (LGPL-2.1-or-later) — libavformat, libavcodec, libswresample, libavutil",
+                            "AndroidX Media3 ExoPlayer & MediaSession (Apache 2.0)",
+                            "Kotlin & Kotlinx Coroutines / Serialization (Apache 2.0)",
+                            "Jetpack Compose, Material 3 & Navigation (Apache 2.0)",
+                            "AndroidX Room & Jetpack DataStore (Apache 2.0)",
+                            "Dagger Hilt (Apache 2.0)",
+                            "Coil Image Loading (Apache 2.0)",
+                        )
+                        libs.forEach { lib ->
                             Text(
-                                text = "Open-Source Libraries & Acknowledgements",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.weight(1f),
+                                text = "• $lib",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Icon(
-                                imageVector = if (licensesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                            )
-                        }
-                        AnimatedVisibility(visible = licensesExpanded) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(top = 12.dp),
-                            ) {
-                                val libs = listOf(
-                                    "FFmpeg 7.1.1 (LGPL-2.1-or-later) — libavformat, libavcodec, libswresample, libavutil",
-                                    "AndroidX Media3 ExoPlayer & MediaSession (Apache 2.0)",
-                                    "Kotlin & Kotlinx Coroutines / Serialization (Apache 2.0)",
-                                    "Jetpack Compose, Material 3 & Navigation (Apache 2.0)",
-                                    "AndroidX Room & Jetpack DataStore (Apache 2.0)",
-                                    "Dagger Hilt (Apache 2.0)",
-                                    "Coil Image Loading (Apache 2.0)",
-                                )
-                                libs.forEach { lib ->
-                                    Text(
-                                        text = "• $lib",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -365,6 +352,8 @@ fun AboutRoute(
             // Support the Developer (UPI QR + GitHub Sponsors)
             item {
                 SupportDeveloperCard(
+                    expanded = supportExpanded,
+                    onToggleExpanded = { supportExpanded = !supportExpanded },
                     onStatusMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },

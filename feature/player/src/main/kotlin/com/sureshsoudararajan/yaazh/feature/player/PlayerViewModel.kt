@@ -22,6 +22,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -174,6 +175,8 @@ class PlayerViewModel @Inject constructor(
         val metadataDraft: MetadataEditRequest?,
         val statusMessage: String?,
     )
+
+    val lyricsPositionFlow: Flow<Long> = playbackRepository.observeAccuratePosition()
 
     fun togglePlayPause() = playbackRepository.togglePlayPause()
     fun skipToNext() = playbackRepository.skipToNext()

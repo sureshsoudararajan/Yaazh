@@ -53,7 +53,9 @@ class YaazhApplication : Application() {
                         old.currentSong?.album == new.currentSong?.album &&
                         old.currentSong?.audioFormat == new.currentSong?.audioFormat &&
                         old.currentSong?.artworkUri == new.currentSong?.artworkUri &&
-                        old.isPlaying == new.isPlaying
+                        old.isPlaying == new.isPlaying &&
+                        old.canSkipPrevious == new.canSkipPrevious &&
+                        old.canSkipNext == new.canSkipNext
                 },
                 preferencesRepository.appearancePreferences.distinctUntilChanged { old, new ->
                     old.widgetThemeStyle == new.widgetThemeStyle &&
@@ -65,13 +67,19 @@ class YaazhApplication : Application() {
                         old.themeMode == new.themeMode &&
                         old.customAccentArgb == new.customAccentArgb
                 },
-            ) { state, appearance ->
-                state to appearance
+                playbackRepository.isServiceActive.distinctUntilChanged(),
+            ) { state, appearance, serviceActive ->
+                Triple(state, appearance, serviceActive)
             }
                 .debounce(60L)
-                .collect { (state, appearance) ->
+                .collect { (state, appearance, serviceActive) ->
                 runCatching {
-                    YaazhWidgetUpdater.updateAllNow(this@YaazhApplication, state, appearance)
+                    YaazhWidgetUpdater.updateAllNow(
+                        context = this@YaazhApplication,
+                        state = state,
+                        appearance = appearance,
+                        isServiceActive = serviceActive,
+                    )
                 }
             }
         }

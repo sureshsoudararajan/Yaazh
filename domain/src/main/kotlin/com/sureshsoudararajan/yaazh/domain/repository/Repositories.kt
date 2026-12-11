@@ -64,7 +64,7 @@ interface LibraryRepository {
     fun observeSongCount(): Flow<Int>
 
     suspend fun getSongById(songId: Long): Song?
-    suspend fun restoreLastPlayback()
+    suspend fun restoreLastPlayback(autoPlayOverride: Boolean? = null): Boolean
     suspend fun scanLibrary(forceRebuild: Boolean = false)
     suspend fun toggleFavorite(songId: Long)
     suspend fun setFavorite(songIds: List<Long>, favorite: Boolean)
@@ -86,6 +86,8 @@ sealed interface DeleteSongsResult {
 interface PlaybackRepository {
     val playbackState: Flow<PlaybackState>
     val decoderDiagnostics: Flow<DecoderDiagnostics>
+    val isServiceActive: Flow<Boolean>
+    fun observeAccuratePosition(intervalMs: Long = 35L): Flow<Long>
 
     fun playSongs(songs: List<Song>, startIndex: Int = 0)
     fun playNext(songs: List<Song>)

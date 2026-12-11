@@ -48,6 +48,8 @@ data class PlaybackState(
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
+    val canSkipPrevious: Boolean = false,
+    val canSkipNext: Boolean = false,
     val playbackSpeed: Float = 1.0f,
     val pitch: Float = 1.0f,
     val sleepTimerRemainingMs: Long? = null,

@@ -51,6 +51,18 @@ val YaazhShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+fun isDynamicColorSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+    sdkInt >= Build.VERSION_CODES.S
+
+fun isDynamicColorActive(
+    preferences: AppearancePreferences,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Boolean =
+    preferences.dynamicColorEnabled &&
+        preferences.themePreset == ThemePreset.MATERIAL_YOU &&
+        preferences.customAccentArgb == null &&
+        isDynamicColorSupported(sdkInt)
+
 @Composable
 fun YaazhTheme(
     preferences: AppearancePreferences = AppearancePreferences(),
@@ -66,10 +78,8 @@ fun YaazhTheme(
 
     val context = LocalContext.current
     var colorScheme = if (
-        preferences.dynamicColorEnabled &&
-        preferences.themePreset == ThemePreset.MATERIAL_YOU &&
-        preferences.customAccentArgb == null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        isDynamicColorActive(preferences)
     ) {
         if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {

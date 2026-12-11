@@ -151,7 +151,7 @@ class YaazhPreferencesDataSource @Inject constructor(
             artworkShape = enumOrDefault(prefs[Keys.ARTWORK_SHAPE], ArtworkShape.ROUNDED),
             artworkPlayerStyle = enumOrDefault(prefs[Keys.ARTWORK_PLAYER_STYLE], ArtworkPlayerStyle.VINYL_ROTATING),
             progressBarStyle = enumOrDefault(prefs[Keys.PROGRESS_BAR_STYLE], ProgressBarStyle.WAVY_SQUIGGLE),
-            widgetThemeStyle = enumOrDefault(prefs[Keys.WIDGET_THEME_STYLE], WidgetThemeStyle.THEME_MATCH),
+            widgetThemeStyle = resolveWidgetThemeStyle(prefs[Keys.WIDGET_THEME_STYLE]),
             widgetShowAlbum = prefs[Keys.WIDGET_SHOW_ALBUM] ?: true,
             widgetShowPreviousButton = prefs[Keys.WIDGET_SHOW_PREV] ?: true,
             widgetCornerRadiusDp = (prefs[Keys.WIDGET_CORNER_RADIUS] ?: 20).coerceIn(4, 28),
@@ -232,7 +232,7 @@ class YaazhPreferencesDataSource @Inject constructor(
                 artworkShape = enumOrDefault(prefs[Keys.ARTWORK_SHAPE], ArtworkShape.ROUNDED),
                 artworkPlayerStyle = enumOrDefault(prefs[Keys.ARTWORK_PLAYER_STYLE], ArtworkPlayerStyle.VINYL_ROTATING),
                 progressBarStyle = enumOrDefault(prefs[Keys.PROGRESS_BAR_STYLE], ProgressBarStyle.WAVY_SQUIGGLE),
-                widgetThemeStyle = enumOrDefault(prefs[Keys.WIDGET_THEME_STYLE], WidgetThemeStyle.THEME_MATCH),
+                widgetThemeStyle = resolveWidgetThemeStyle(prefs[Keys.WIDGET_THEME_STYLE]),
                 widgetShowAlbum = prefs[Keys.WIDGET_SHOW_ALBUM] ?: true,
                 widgetShowPreviousButton = prefs[Keys.WIDGET_SHOW_PREV] ?: true,
                 widgetCornerRadiusDp = (prefs[Keys.WIDGET_CORNER_RADIUS] ?: 20).coerceIn(4, 28),
@@ -340,17 +340,42 @@ class YaazhPreferencesDataSource @Inject constructor(
         dataStore.edit { it[Keys.SONG_SORT_ORDER] = sortOrder.name }
     }
 
-    fun saveLastPlaybackPosition(songId: Long, positionMs: Long) {
-        positionPrefs.edit()
-            .putLong("last_played_song_id", songId)
-            .putLong("last_played_pos_ms", positionMs)
-            .apply()
+    fun saveLastPlaybackPosition(
+        songId: Long,
+        positionMs: Long,
+        queueIds: List<Long>? = null,
+    ) {
+        positionPrefs.edit().apply {
+            putLong(PREF_LAST_PLAYED_SONG_ID, songId)
+            putLong(PREF_LAST_PLAYED_POS_MS, positionMs.coerceAtLeast(0L))
+            if (queueIds != null) {
+                putString(PREF_LAST_PLAYED_QUEUE_IDS, encodeQueueIds(queueIds))
+            }
+            apply()
+        }
     }
 
     fun getLastPlaybackPosition(): Pair<Long, Long> {
-        val songId = positionPrefs.getLong("last_played_song_id", 0L)
-        val posMs = positionPrefs.getLong("last_played_pos_ms", 0L).coerceAtLeast(0L)
+        val songId = positionPrefs.getLong(PREF_LAST_PLAYED_SONG_ID, 0L)
+        val posMs = positionPrefs.getLong(PREF_LAST_PLAYED_POS_MS, 0L).coerceAtLeast(0L)
         return songId to posMs
+    }
+
+    fun getLastPlaybackSession(): LastPlaybackSession {
+        val songId = positionPrefs.getLong(PREF_LAST_PLAYED_SONG_ID, 0L)
+        val posMs = positionPrefs.getLong(PREF_LAST_PLAYED_POS_MS, 0L).coerceAtLeast(0L)
+        val rawQueue = positionPrefs.getString(PREF_LAST_PLAYED_QUEUE_IDS, null)
+        return LastPlaybackSession(
+            songId = songId,
+            positionMs = posMs,
+            queueIds = decodeQueueIds(rawQueue),
+        )
+    }
+
+    private companion object {
+        const val PREF_LAST_PLAYED_SONG_ID = "last_played_song_id"
+        const val PREF_LAST_PLAYED_POS_MS = "last_played_pos_ms"
+        const val PREF_LAST_PLAYED_QUEUE_IDS = "last_played_queue_ids"
     }
 
     suspend fun setReplayGainMode(mode: ReplayGainMode) {
@@ -409,4 +434,24 @@ class YaazhPreferencesDataSource @Inject constructor(
         if (raw.isNullOrBlank()) return default
         return enumValues<T>().firstOrNull { it.name == raw } ?: default
     }
+}
+
+data class LastPlaybackSession(
+    val songId: Long,
+    val positionMs: Long,
+    val queueIds: List<Long>,
+)
+
+internal fun encodeQueueIds(queueIds: List<Long>): String =
+    queueIds.asSequence().filter { it > 0L }.joinToString(",")
+
+internal fun resolveWidgetThemeStyle(raw: String?): WidgetThemeStyle {
+    if (raw.isNullOrBlank()) return WidgetThemeStyle.PRIMARY_TINT
+    return WidgetThemeStyle.entries.firstOrNull { it.name == raw } ?: WidgetThemeStyle.PRIMARY_TINT
+}
+
+internal fun decodeQueueIds(raw: String?): List<Long> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.split(',')
+        .mapNotNull { token -> token.trim().toLongOrNull()?.takeIf { it > 0L } }
 }
