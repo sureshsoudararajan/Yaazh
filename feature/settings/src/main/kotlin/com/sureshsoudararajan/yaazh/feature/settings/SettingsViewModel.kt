@@ -11,6 +11,7 @@ import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
 import com.sureshsoudararajan.yaazh.core.model.ArtworkShape
 import com.sureshsoudararajan.yaazh.core.model.AudioEnginePreference
 import com.sureshsoudararajan.yaazh.core.model.AudioFocusBehavior
+import com.sureshsoudararajan.yaazh.core.model.DEFAULT_LRCLIB_BASE_URL
 import com.sureshsoudararajan.yaazh.core.model.DecoderDiagnostics
 import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
 import com.sureshsoudararajan.yaazh.core.model.HomeSection
@@ -24,6 +25,7 @@ import com.sureshsoudararajan.yaazh.core.model.ProgressBarStyle
 import com.sureshsoudararajan.yaazh.core.model.ThemeMode
 import com.sureshsoudararajan.yaazh.core.model.ThemePreset
 import com.sureshsoudararajan.yaazh.core.model.WidgetThemeStyle
+import com.sureshsoudararajan.yaazh.core.model.parseNormalizedHttpBaseUrlOrNull
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
 import com.sureshsoudararajan.yaazh.domain.repository.PlaybackRepository
@@ -321,9 +323,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun rebuildLibraryDatabase() {
+        statusMessageFlow.value = "Library database scan started"
         viewModelScope.launch {
             libraryRepository.scanLibrary(forceRebuild = true)
-            statusMessageFlow.value = "Library database scan started"
+            statusMessageFlow.value = "Library database scan completed"
         }
     }
 
@@ -347,6 +350,22 @@ class SettingsViewModel @Inject constructor(
     fun setFetchLyricsOnline(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.updatePlaybackPreferences { it.copy(fetchLyricsOnline = enabled) }
+        }
+    }
+
+    fun setLrclibBaseUrl(rawUrl: String): Boolean {
+        val normalized = parseNormalizedHttpBaseUrlOrNull(rawUrl) ?: return false
+        viewModelScope.launch {
+            preferencesRepository.updatePlaybackPreferences { it.copy(lrclibBaseUrl = normalized) }
+            statusMessageFlow.value = "Updated LRCLIB server URL"
+        }
+        return true
+    }
+
+    fun resetLrclibBaseUrl() {
+        viewModelScope.launch {
+            preferencesRepository.updatePlaybackPreferences { it.copy(lrclibBaseUrl = DEFAULT_LRCLIB_BASE_URL) }
+            statusMessageFlow.value = "Reset LRCLIB server to default"
         }
     }
 

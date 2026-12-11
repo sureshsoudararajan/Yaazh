@@ -211,6 +211,27 @@ class YaazhMediaSessionService : MediaLibraryService() {
         wrappedPlayer: Player,
     ) : ForwardingPlayer(wrappedPlayer) {
         private val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
+        private val commandsCache = SessionValueCache<Player.Commands, Player.Commands> { base, canPrev, canNext ->
+            Player.Commands.Builder()
+                .addAll(base)
+                .apply {
+                    if (canPrev) {
+                        add(COMMAND_SEEK_TO_PREVIOUS)
+                        add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    } else {
+                        remove(COMMAND_SEEK_TO_PREVIOUS)
+                        remove(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    }
+                    if (canNext) {
+                        add(COMMAND_SEEK_TO_NEXT)
+                        add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    } else {
+                        remove(COMMAND_SEEK_TO_NEXT)
+                        remove(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    }
+                }
+                .build()
+        }
 
         override fun addListener(listener: Player.Listener) {
             sessionListeners.add(listener)
@@ -224,24 +245,22 @@ class YaazhMediaSessionService : MediaLibraryService() {
 
         override fun getAvailableCommands(): Player.Commands {
             val state = playbackController.playbackState.value
-            val base = super.getAvailableCommands()
-            val baseIds = buildSet(base.size()) {
-                for (i in 0 until base.size()) {
-                    add(base.get(i))
-                }
-            }
-            val filteredIds = filterSessionCommandIds(
-                baseCommands = baseIds,
+            return commandsCache.resolve(
+                base = super.getAvailableCommands(),
                 canSkipPrevious = state.canSkipPrevious,
                 canSkipNext = state.canSkipNext,
             )
-            return Player.Commands.Builder().apply {
-                filteredIds.forEach(::add)
-            }.build()
         }
 
-        override fun isCommandAvailable(command: Int): Boolean =
-            availableCommands.contains(command)
+        override fun isCommandAvailable(command: Int): Boolean = when (command) {
+            COMMAND_SEEK_TO_PREVIOUS,
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            -> playbackController.playbackState.value.canSkipPrevious
+            COMMAND_SEEK_TO_NEXT,
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            -> playbackController.playbackState.value.canSkipNext
+            else -> super.isCommandAvailable(command)
+        }
 
         override fun hasPreviousMediaItem(): Boolean =
             playbackController.playbackState.value.canSkipPrevious
@@ -358,4 +377,34 @@ internal fun shouldStopServiceOnTaskRemoved(
         return true
     }
     return !(isPlaying || playWhenReady)
+}
+
+internal class SessionValueCache<Base : Any, Result>(
+    private val build: (base: Base, canSkipPrevious: Boolean, canSkipNext: Boolean) -> Result,
+) {
+    private var lastBase: Base? = null
+    private var lastCanSkipPrev: Boolean = false
+    private var lastCanSkipNext: Boolean = false
+    private var cached: Result? = null
+
+    fun resolve(
+        base: Base,
+        canSkipPrevious: Boolean,
+        canSkipNext: Boolean,
+    ): Result {
+        val current = cached
+        if (current != null &&
+            lastCanSkipPrev == canSkipPrevious &&
+            lastCanSkipNext == canSkipNext &&
+            lastBase == base
+        ) {
+            return current
+        }
+        val built = build(base, canSkipPrevious, canSkipNext)
+        lastBase = base
+        lastCanSkipPrev = canSkipPrevious
+        lastCanSkipNext = canSkipNext
+        cached = built
+        return built
+    }
 }

@@ -12,8 +12,8 @@ THIRD_PARTY_DIR="${ROOT_DIR}/third_party/ffmpeg"
 SRC_DIR="${FFMPEG_SRC_DIR:-${THIRD_PARTY_DIR}/src/ffmpeg-${FFMPEG_VERSION}}"
 OUT_DIR="${ROOT_DIR}/core/audio/src/main/ffmpeg"
 
-ANDROID_SDK="${ANDROID_HOME:-/home/ubuntu/android-sdk}"
-NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "${ANDROID_SDK}/ndk/"* | sort -V | tail -n 1)}"
+ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/home/ubuntu/android-sdk}}"
+NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK:-$(ls -d "${ANDROID_SDK}/ndk/"* | sort -V | tail -n 1)}}"
 HOST_OS="linux-x86_64"
 TOOLCHAIN="${NDK_DIR}/toolchains/llvm/prebuilt/${HOST_OS}"
 API_LEVEL=26
@@ -131,7 +131,7 @@ build_abi() {
         --ranlib="${RANLIB}" \
         --strip="${STRIP}" \
         --sysroot="${TOOLCHAIN}/sysroot" \
-        --extra-cflags="-O3 -fPIC -DANDROID" \
+        --extra-cflags="-O3 -fPIC -DANDROID -ffile-prefix-map=${ROOT_DIR}=. -ffile-prefix-map=${SRC_DIR}=ffmpeg-src -ffile-prefix-map=${BUILD_DIR}=ffmpeg-build" \
         --extra-ldflags="-Wl,-z,max-page-size=16384" \
         ${EXTRA_FLAGS} \
         "${COMMON_FLAGS[@]}"

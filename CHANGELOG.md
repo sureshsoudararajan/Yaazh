@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.0.3] - 2026-12-11
+
+F-Droid compliance hardening, Phase 1 UX/playback fixes, comprehensive audio/database/metadata/UI audit fixes, Fastlane assets, and expanded CI/test coverage for **Yaazh**.
+
+### Added
+- **Distribution Flavors & F-Droid Readiness:**
+  - Split builds into `fdroid` (default, omitting `MANAGE_EXTERNAL_STORAGE` via `DistributionCapabilities`) and `full` flavors (`7a55304`).
+  - Added Fastlane app icon (`512x512`), 4 phone screenshots, monochrome adaptive launcher icon layers (`1fb2e3b`), pinned Gradle wrapper `distributionSha256Sum`, `ANDROID_SDK_ROOT`/`ANDROID_NDK` build script fallbacks, and [docs/FDROID_SUBMISSION.md](docs/FDROID_SUBMISSION.md) (`3a99eca`).
+  - Added `.github/PULL_REQUEST_TEMPLATE.md` and `.github/FUNDING.yml` for GitHub sponsor verification.
+  - Added custom LRCLIB server URL configuration (`Settings → Lyrics & LRCLIB`) and opt-in prompt before online lyrics lookup (`aeda189`, `c321342`).
+- **Collapsible & Grouped Settings:**
+  - Made Settings sections collapsible (all collapsed by default except "Support the Developer" with rotation-safe state) and grouped options consistently across settings screens via shared `YaazhSettingsOptionGroup` (`e59b396`, `6e3352d`).
+- **Expanded Test Coverage:**
+  - Added regression and unit tests across `:domain` and `:feature:{equalizer,home,library,playlist,search}` alongside audio, database, datastore, data, UI, and widget suites (40 test files, 130 unique test cases across all 13 test-bearing modules).
+
+### Fixed & Changed
+- **Playback, Lyrics, Widgets & Service Lifecycle:**
+  - Synced Material You Dynamic Color toggle with preset selection and disabled the toggle below Android 12 (`3dadb04`).
+  - Added a 35 ms lyrics-only position stream (`observeAccuratePosition()`) and smooth auto-scroll/highlight animation without speeding up app-wide state updates (`ecf19e0`).
+  - Resumed last song and queue at saved position from widget cold start within Android 12+ foreground-service rules, defaulted unset widget styles to **Accent Tint** (`PRIMARY_TINT`), deduplicated refresh broadcasts, capped pooled artwork bitmaps, and fixed widget layout lint (`ebbd613`, `a358f3a`, `019d2b5`, `36d4b4b`).
+  - Kept playback alive across swipe-from-Recents (`android:stopWithTask="false"`, early foreground promotion, stop-when-paused policy, battery restriction guidance), aborted headset auto-resume when foreground start is blocked, preserved shuffle order across Repeat All boundaries, and greyed out/disabled boundary Previous/Next across player, mini player, notification, and widgets (`02a8fb2`, `8ca1800`, `fdc4f07`, `7a0579d`).
+  - Hardened JNI allocations & UTF-8 conversions (`95f3f85`), masked `AVSEEK_FORCE` in `FfmpegStreamBridge` (`9e7c0d4`), published `FfmpegMediaPeriod` fields safely via `@Volatile` (`1c218b3`), inspected post-ID3v2 bytes before defaulting to MP3 (`3b89b5c`), guarded async large-queue shuffles (`e40a413`), cleared persisted session when the queue empties (`455cdb1`), disabled crossfade fade-out in Repeat One (`a16ff81`), released player/effects/listeners cleanly on service teardown with queue rehydration (`788c09a`), resolved external URIs off Main (`b3569c5`), and cached `Player.Commands` (`d8ca20e`).
+- **Database, Scanner, Lyrics & Tag Editing:**
+  - Added Room `MIGRATION_3_4` to restore FTS4 content-sync triggers & exported `4.json` schema (`e63a5bc`), joined `song_stats` across all song/playlist queries (`3586094`), protected built-in EQ presets against overwrite/delete (`934b8e4`), batched `SongDao` ID/URI operations (`6db4b5a`), enforced atomic single-flight `scanLibrary` & FIFO history serialization (`21ee116`, `e3d2af8`), and normalized SAF URI updates (`370ae6e`).
+  - Streamed tag edits via temp files with truncated-write/OOM/FLAC-block guards and ID3v2.2/unsync preservation (`bd4fba4`, `a0d41eb`), preserved file extensions on rename & fixed API 29 delete (`77b4514`), and refreshed MediaStore/album art atomically while pausing active track writes (`aec9919`).
+  - Walked MP4 atoms past `mdat` for trailing embedded lyrics (`395155e`), isolated `lyrics_cache` per track with SAF sidecar support (`e189c8f`), propagated `CancellationException` with bounded reads (`b378c3b`), and defaulted online LRCLIB lookup to **OFF** (`aeda189`).
+- **Privacy, Reproducibility, UI & CI:**
+  - Disabled APK `dependenciesInfo` (`4f28e8b`) and release `vcsInfo`, added `-ffile-prefix-map` C/C++ build path remapping + `YAAZH_REQUIRE_FFMPEG` guards + FFmpeg tarball SHA-256 verification (`ad4258f`, `43a6c93`), excluded device-local DB/URIs/artwork caches from backup (`897ca92`), and aligned `ProjectMetadata` & docs around build-time configurable maintainer UPI ID (`030ae3d`).
+  - Added `FileProvider` sharing, `launchSingleTop` navigation deduplication, clickable search albums/artists/playlists, downscaled rotation-safe temp artwork, TalkBack semantics, FlowRow chips, 48 dp lyrics touch targets, custom background contrast derivation, and playlist delete confirmation (`e58761b`, `f909644`, `e1724f9`, `f47196d`, `2255b9d`, `7af3e8d`, `8435484`, `fd93e92`).
+  - Updated [ci.yml](.github/workflows/ci.yml) and [release.yml](.github/workflows/release.yml) to execute full-module tests (`test`, including `:domain` and `:app` flavors) alongside `lintDebug`, `:app:lintFdroidDebug`, and `:app:lintFullDebug`.
+
+---
+
 ## [1.0.2] - 2026-12-10
 
 Major stability, playback reliability, battery optimization, non-destructive metadata/database handling, settings wiring, and release hardening update for **Yaazh**.

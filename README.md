@@ -23,7 +23,7 @@ Yaazh is a 16-module Jetpack Compose music player designed for local audio libra
 - **Offline Audio Engine:** Native FFmpeg binaries (`libavformat`, `libavcodec`, `libswresample`, `libavutil`) are compiled under **LGPL-2.1-or-later** with `--disable-network`, `--disable-encoders`, and `--disable-muxers` ([docs/FFMPEG_LICENSING.md](docs/FFMPEG_LICENSING.md)).
 - **Opt-In Online Lyrics Only (`INTERNET`):** Used strictly when **Fetch Lyrics Online (LRCLIB)** is enabled in Settings or when you tap **Get Lyrics** / **Fetch Lyrics** / search lyrics manually. Sends cleaned `track_name`, optional `artist_name`/`album_name`, and `duration` directly to `lrclib.net`.
 - **Nearby Devices (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`):** Requested with `android:usesPermissionFlags="neverForLocation"` on Android 12+ strictly to detect and route playback with paired Bluetooth headphones and speakers.
-- **Scoped Local Storage & Notifications:** Requests `READ_MEDIA_AUDIO` (or `READ_EXTERNAL_STORAGE` on API ≤ 32) for library discovery, optional `MANAGE_EXTERNAL_STORAGE` / SAF for direct tag editing and file operations, and `POST_NOTIFICATIONS` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK` for lock-screen and notification media controls.
+- **Scoped Local Storage & Notifications:** Requests `READ_MEDIA_AUDIO` (or `READ_EXTERNAL_STORAGE` on API ≤ 32) for library discovery, SAF folder grants for file/tag modifications (with optional `MANAGE_EXTERNAL_STORAGE` in the GitHub `full` flavor only; omitted from the `fdroid` flavor), and `POST_NOTIFICATIONS` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK` for lock-screen and notification media controls.
 
 ---
 
@@ -104,24 +104,32 @@ flowchart LR
 
 Signed multi-architecture APKs, debug APKs, R8 `mapping.txt`, and `SHA256SUMS.txt` are published automatically on [GitHub Releases](https://github.com/sureshsoudararajan/Yaazh/releases) whenever a release tag (`v*`) is pushed.
 
-### Release Asset Matrix (`v1.0.2`)
+### Release Asset Matrix (`v1.0.3`)
+
+Every release publishes both the **F-Droid (`fdroid`)** variant (omits `MANAGE_EXTERNAL_STORAGE`, uses MediaStore + SAF only) and the **Full (`full`)** GitHub variant (optional All Files Access):
 
 | Asset File | Target Devices / Purpose | Variant |
 | :--- | :--- | :--- |
-| `yaazh-v1.0.2-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended**) | Signed Release (R8) |
-| `yaazh-v1.0.2-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8) |
-| `yaazh-v1.0.2-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8) |
-| `yaazh-v1.0.2-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8) |
-| `yaazh-v1.0.2-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8) |
-| `yaazh-v1.0.2-debug.apk` | Single universal debug APK containing all 4 ABIs (`StrictMode` enabled) | Debug |
-| `yaazh-v1.0.2-mapping.txt` | R8 de-obfuscation symbol map for release builds | Symbol Mapping |
+| `yaazh-v1.0.3-fdroid-arm64-v8a.apk` | Modern 64-bit ARM phones & tablets (**Recommended F-Droid ABI**) | Signed Release (R8, `fdroid`) |
+| `yaazh-v1.0.3-fdroid-armeabi-v7a.apk` | Older 32-bit ARM devices | Signed Release (R8, `fdroid`) |
+| `yaazh-v1.0.3-fdroid-x86_64.apk` | Android x86_64 emulators / Chromebooks | Signed Release (R8, `fdroid`) |
+| `yaazh-v1.0.3-fdroid-x86.apk` | Legacy 32-bit x86 emulators | Signed Release (R8, `fdroid`) |
+| `yaazh-v1.0.3-fdroid-universal.apk` | Fat APK containing all 4 ABIs | Signed Release (R8, `fdroid`) |
+| `yaazh-v1.0.3-full-arm64-v8a.apk` | 64-bit ARM with optional All Files Access | Signed Release (R8, `full`) |
+| `yaazh-v1.0.3-full-armeabi-v7a.apk` | 32-bit ARM with optional All Files Access | Signed Release (R8, `full`) |
+| `yaazh-v1.0.3-full-x86_64.apk` | x86_64 with optional All Files Access | Signed Release (R8, `full`) |
+| `yaazh-v1.0.3-full-x86.apk` | x86 with optional All Files Access | Signed Release (R8, `full`) |
+| `yaazh-v1.0.3-full-universal.apk` | Fat `full` APK containing all 4 ABIs | Signed Release (R8, `full`) |
+| `yaazh-v1.0.3-debug.apk` | Single universal `full` debug APK containing all 4 ABIs (`StrictMode` enabled) | Debug |
+| `yaazh-v1.0.3-fdroid-mapping.txt` | R8 de-obfuscation symbol map for `fdroid` release builds | Symbol Mapping |
+| `yaazh-v1.0.3-full-mapping.txt` | R8 de-obfuscation symbol map for `full` release builds | Symbol Mapping |
 | `SHA256SUMS.txt` | Sorted SHA-256 digests covering all `.apk` & `mapping.txt` files | Integrity Manifest |
 
 Verify downloaded assets before installing:
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
-adb install -r yaazh-v1.0.2-arm64-v8a.apk
+adb install -r yaazh-v1.0.3-fdroid-arm64-v8a.apk
 ```
 
 ---
@@ -152,11 +160,13 @@ Yaazh/
 │   └── build_ffmpeg_android.sh  # Reproducible LGPL-2.1+ FFmpeg 7.1.1 cross-compilation script
 ├── docs/
 │   ├── ARCHITECTURE.md          # Detailed system architecture
+│   ├── FDROID_SUBMISSION.md     # Clean-room F-Droid build recipe & submission checklist
 │   ├── FFMPEG_LICENSING.md      # Enabled FFmpeg demuxers/decoders & LGPL compliance
 │   ├── IMPLEMENTATION_PLAN.md   # Implementation milestones & module design
 │   ├── lyrics.md                # Synced/cascading lyrics pipeline design
 │   ├── performance.md           # Profiling, StrictMode, R8, & Baseline Profile guide
 │   └── screenshots/             # App UI screenshots (Home, Library, Playlists, Settings)
+├── fastlane/                    # F-Droid metadata, app icon, phone screenshots & changelogs
 └── .github/workflows/           # GitHub Actions CI & signed Multi-ABI Release pipelines
 ```
 
@@ -188,7 +198,7 @@ chmod +x gradlew scripts/build_ffmpeg_android.sh
 ./scripts/build_ffmpeg_android.sh 7.1.1
 
 # 3. Run unit tests, Android Lint, and build debug + R8 releaseLike APKs
-./gradlew testDebugUnitTest :core:model:test :core:common:test lintDebug assembleDebug assembleReleaseLike --no-daemon
+./gradlew test lintDebug :app:lintFdroidDebug :app:lintFullDebug assembleDebug :app:assembleFdroidReleaseLike --no-daemon
 ```
 
 > **Tip:** On constrained CI/dev machines, append `--max-workers=2` to keep Gradle peak memory usage low.
@@ -205,14 +215,14 @@ export RELEASE_KEY_PASSWORD="your-key-password"
 ./gradlew :app:assembleDebug --no-daemon
 ```
 
-> **Optional maintainer donation handle:** Build-time UPI QR details are intentionally not hardcoded in source control so forks never inherit an unrelated payment address. Maintainers can pass `-PyaazhDeveloperUpiId=<upi_id>` or set `YAAZH_DEVELOPER_UPI_ID` when building.
+> **Maintainer donation handle (F-Droid verified):** Official releases include maintainer Suresh Soundararajan's UPI ID (`sureshsoundararajan18@ptyes`) in `gradle.properties` (also listed in `.github/FUNDING.yml` for GitHub Sponsors). Forks or custom builds can override or clear it cleanly at build time via `-PyaazhDeveloperUpiId=...` or the `YAAZH_DEVELOPER_UPI_ID` environment variable.
 
 ---
 
 ## CI/CD & GitHub Actions Secrets
 
-- **Continuous Integration ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs on every push/PR to `main`. Validates the Gradle wrapper, sets up JDK 21 & Android SDK (`setup-android@v4`), installs NDK `27.3.13750724` + CMake `3.31.5`, caches Gradle & FFmpeg artifacts, executes all unit test suites and `lintDebug`, and builds the `debug` APK.
-- **Automated Signed Releases ([.github/workflows/release.yml](.github/workflows/release.yml)):** Triggered by `v*` tag pushes or manual `workflow_dispatch`. Validates secrets & semver tag format, runs tests + lint, builds signed per-ABI + universal release APKs (`-PenableAbiSplits=true`) and a single universal debug APK, verifies every release APK signature with `apksigner verify --print-certs`, packages `mapping.txt` and `SHA256SUMS.txt`, and publishes the GitHub Release.
+- **Continuous Integration ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs on every push/PR to `main`. Validates the Gradle wrapper, sets up JDK 21 & Android SDK (`setup-android@v4`), installs NDK `27.3.13750724` + CMake `3.31.5`, caches Gradle & FFmpeg artifacts, executes all unit test suites (`test` across JVM + flavor modules) plus `lintDebug`, `:app:lintFdroidDebug`, and `:app:lintFullDebug`, and builds both `fdroid` and `full` `debug` APKs.
+- **Automated Signed Releases ([.github/workflows/release.yml](.github/workflows/release.yml)):** Triggered by `v*` tag pushes or manual `workflow_dispatch`. Validates secrets & semver tag format, runs full unit tests + flavor lint, builds signed per-ABI + universal release APKs (`-PenableAbiSplits=true`) across `fdroid` and `full` flavors plus a universal `full` debug APK, verifies every release APK signature with `apksigner verify --print-certs`, packages per-flavor `mapping.txt` and `SHA256SUMS.txt`, and publishes the GitHub Release.
 - **Required Repository Secrets (4):**
   - `RELEASE_KEYSTORE_BASE64`: Base64-encoded JKS/PKCS12 signing keystore (`base64 -w 0 yaazh-release.keystore`)
   - `RELEASE_KEYSTORE_PASSWORD`: Keystore password

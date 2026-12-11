@@ -15,6 +15,7 @@ import com.sureshsoudararajan.yaazh.core.database.entity.PlaylistSummaryRow
 import com.sureshsoudararajan.yaazh.core.database.entity.SearchHistoryEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongEntity
 import com.sureshsoudararajan.yaazh.core.database.entity.SongStatsEntity
+import com.sureshsoudararajan.yaazh.core.database.entity.SongWithStatsRow
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -50,13 +51,16 @@ interface PlaylistDao {
 
     @Query(
         """
-        SELECT songs.* FROM songs
+        SELECT songs.*, COALESCE(song_stats.play_count, 0) AS play_count,
+               COALESCE(song_stats.last_played_ms, 0) AS last_played_ms
+        FROM songs
         INNER JOIN playlist_songs ON songs.id = playlist_songs.song_id
+        LEFT JOIN song_stats ON songs.id = song_stats.song_id
         WHERE playlist_songs.playlist_id = :playlistId
         ORDER BY playlist_songs.position ASC
         """
     )
-    fun observePlaylistSongs(playlistId: Long): Flow<List<SongEntity>>
+    fun observePlaylistSongs(playlistId: Long): Flow<List<SongWithStatsRow>>
 
     @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = :playlistId")
     suspend fun getSongCount(playlistId: Long): Int
@@ -136,17 +140,43 @@ interface EqualizerPresetDao {
     @Query("SELECT * FROM equalizer_presets ORDER BY is_built_in DESC, name COLLATE NOCASE ASC")
     fun observePresets(): Flow<List<EqualizerPresetEntity>>
 
+    @Query("SELECT * FROM equalizer_presets WHERE id = :presetId LIMIT 1")
+    suspend fun getById(presetId: Long): EqualizerPresetEntity?
+
+    @Query("SELECT * FROM equalizer_presets WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getByNameIgnoreCase(name: String): EqualizerPresetEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(presets: List<EqualizerPresetEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(preset: EqualizerPresetEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(preset: EqualizerPresetEntity): Long
+
+    @Query("UPDATE equalizer_presets SET band_levels_json = :bandLevelsJson WHERE id = :presetId AND is_built_in = 0")
+    suspend fun updateCustomPresetBands(presetId: Long, bandLevelsJson: String): Int
+
+    /**
+     * Inserts or updates a custom preset without `OnConflictStrategy.REPLACE` so built-in
+     * presets matching by name (case-insensitively) can never be overwritten.
+     * Returns `-1L` if [preset] conflicts with an existing built-in preset.
+     */
+    @Transaction
+    suspend fun saveCustomPresetSafely(preset: EqualizerPresetEntity): Long {
+        val trimmedName = preset.name.trim()
+        val existing = getByNameIgnoreCase(trimmedName)
+        if (existing != null) {
+            if (existing.isBuiltIn) return -1L
+            updateCustomPresetBands(existing.id, preset.bandLevelsJson)
+            return existing.id
+        }
+        return insertIgnore(preset.copy(name = trimmedName, isBuiltIn = false))
+    }
 
     @Query("UPDATE equalizer_presets SET name = :newName WHERE id = :presetId AND is_built_in = 0")
-    suspend fun renameCustomPreset(presetId: Long, newName: String)
+    suspend fun renameCustomPreset(presetId: Long, newName: String): Int
 
     @Query("DELETE FROM equalizer_presets WHERE id = :presetId AND is_built_in = 0")
-    suspend fun deleteCustomPreset(presetId: Long)
+    suspend fun deleteCustomPreset(presetId: Long): Int
 }
 
 @Dao

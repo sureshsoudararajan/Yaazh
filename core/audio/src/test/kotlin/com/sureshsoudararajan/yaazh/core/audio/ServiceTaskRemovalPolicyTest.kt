@@ -1,6 +1,7 @@
 package com.sureshsoudararajan.yaazh.core.audio
 
 import androidx.media3.common.Player
+import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,6 +74,26 @@ class ServiceTaskRemovalPolicyTest {
                 playWhenReady = false,
                 mediaItemCount = 0,
                 playbackState = Player.STATE_IDLE,
+            ),
+        )
+    }
+
+    @Test
+    fun `headset auto-resume refuses playback when foreground service start is blocked`() {
+        assertFalse(
+            canAutoResumeOnHeadsetPlug(
+                queueNotEmpty = true,
+                isPlaying = false,
+                behavior = HeadsetBehavior.PAUSE_AND_RESUME,
+                ensureService = { false },
+            ),
+        )
+        assertTrue(
+            canAutoResumeOnHeadsetPlug(
+                queueNotEmpty = true,
+                isPlaying = false,
+                behavior = HeadsetBehavior.RESUME_ON_PLUG,
+                ensureService = { true },
             ),
         )
     }

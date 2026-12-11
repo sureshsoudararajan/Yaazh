@@ -12,6 +12,7 @@ import com.sureshsoudararajan.yaazh.core.model.ScanProgress
 import com.sureshsoudararajan.yaazh.core.model.Song
 import com.sureshsoudararajan.yaazh.core.model.SortOrder
 import com.sureshsoudararajan.yaazh.core.common.AppResult
+import com.sureshsoudararajan.yaazh.core.common.DistributionCapabilities
 import com.sureshsoudararajan.yaazh.domain.repository.DeleteSongsResult
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
 import com.sureshsoudararajan.yaazh.domain.repository.LyricsRepository
@@ -64,6 +65,7 @@ data class LibraryUiState(
     val excludedFolders: Set<String> = emptySet(),
     val songIdsWithLyrics: Set<Long> = emptySet(),
     val onlyWithLyrics: Boolean = false,
+    val supportsAllFilesAccess: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -74,6 +76,7 @@ class LibraryViewModel @Inject constructor(
     private val playbackRepository: PlaybackRepository,
     private val playlistRepository: PlaylistRepository,
     private val preferencesRepository: PreferencesRepository,
+    private val distributionCapabilities: DistributionCapabilities,
 ) : ViewModel() {
 
     private val selectedCategory = MutableStateFlow(LibraryCategory.ALL_SONGS)
@@ -82,6 +85,7 @@ class LibraryViewModel @Inject constructor(
     private val duplicateGroups = MutableStateFlow<List<List<Song>>>(emptyList())
     private val actionMessage = MutableStateFlow<String?>(null)
     private val pendingDeleteRequest = MutableStateFlow<PendingDeleteRequest?>(null)
+    private var deferredDeleteSongIds: List<Long> = emptyList()
     private val onlyWithLyrics = MutableStateFlow(false)
 
     private val songsForSelectedCategory = combine(
@@ -191,6 +195,7 @@ class LibraryViewModel @Inject constructor(
             excludedFolders = extras.excluded,
             songIdsWithLyrics = extras.songIdsWithLyrics,
             onlyWithLyrics = extras.onlyWithLyrics,
+            supportsAllFilesAccess = distributionCapabilities.supportsAllFilesAccess,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -285,12 +290,14 @@ class LibraryViewModel @Inject constructor(
 
     fun deleteSongs(songIds: List<Long>) {
         viewModelScope.launch {
+            deferredDeleteSongIds = emptyList()
             when (val res = libraryRepository.deleteSongs(songIds)) {
                 is DeleteSongsResult.Deleted -> {
                     actionMessage.value = "Deleted ${res.count} file(s)"
                     selectedIds.value = emptySet()
                 }
                 is DeleteSongsResult.RequiresConfirmation -> {
+                    deferredDeleteSongIds = res.deferredSongIds
                     pendingDeleteRequest.value = PendingDeleteRequest(
                         intentSender = res.intentSender,
                         songIds = res.pendingSongIds,
@@ -305,14 +312,20 @@ class LibraryViewModel @Inject constructor(
 
     fun onSystemDeleteConfirmed(songIds: List<Long>, approved: Boolean) {
         pendingDeleteRequest.value = null
+        val remaining = deferredDeleteSongIds
+        deferredDeleteSongIds = emptyList()
         if (!approved) {
             actionMessage.value = "Deletion cancelled"
             return
         }
         viewModelScope.launch {
             val removed = libraryRepository.confirmSongsDeleted(songIds)
-            selectedIds.value = emptySet()
-            actionMessage.value = "Deleted $removed audio file(s)"
+            if (remaining.isNotEmpty()) {
+                deleteSongs(remaining)
+            } else {
+                selectedIds.value = emptySet()
+                actionMessage.value = "Deleted $removed audio file(s)"
+            }
         }
     }
 
@@ -346,6 +359,14 @@ class LibraryViewModel @Inject constructor(
 
     fun toggleOnlyWithLyricsFilter() {
         onlyWithLyrics.update { !it }
+    }
+
+    fun consumePendingDeleteRequest() {
+        pendingDeleteRequest.value = null
+    }
+
+    fun reportMessage(message: String) {
+        actionMessage.value = message
     }
 
     fun clearActionMessage() {

@@ -15,6 +15,10 @@ import java.util.Locale
 object EmbeddedLyricsReader {
 
     private const val MAX_TAG_READ_BYTES = 2 * 1024 * 1024
+    private const val MAX_MP4_META_BYTES = 4 * 1024 * 1024
+    private val KNOWN_MP4_TOP_LEVEL_ATOMS = setOf(
+        "ftyp", "mdat", "moov", "free", "skip", "wide", "pdin", "uuid", "meta", "moof",
+    )
 
     fun readEmbeddedLyrics(
         streamProvider: () -> InputStream?,
@@ -184,7 +188,108 @@ object EmbeddedLyricsReader {
     }
 
     internal fun parseMp4Lyrics(stream: InputStream): String? {
-        val bytes = readUpTo(stream, 4 * 1024 * 1024)
+        val firstHdr = readUpTo(stream, 8)
+        if (firstHdr.size < 8) return null
+        val firstType = String(firstHdr, 4, 4, Charsets.US_ASCII)
+        if (firstType !in KNOWN_MP4_TOP_LEVEL_ATOMS) {
+            // Bare atom fragment fallback (e.g., direct ilst/©lyr buffer in tests)
+            val rest = readUpTo(stream, MAX_MP4_META_BYTES - firstHdr.size)
+            return scanMp4BytesForLyrics(firstHdr + rest)
+        }
+        return walkMp4BoxesForLyrics(
+            stream = stream,
+            initialHdr = firstHdr,
+            maxScopeBytes = Long.MAX_VALUE,
+            depth = 0,
+        )
+    }
+
+    private fun walkMp4BoxesForLyrics(
+        stream: InputStream,
+        initialHdr: ByteArray?,
+        maxScopeBytes: Long,
+        depth: Int,
+    ): String? {
+        var consumed = 0L
+        var nextHdr = initialHdr
+        while (consumed < maxScopeBytes) {
+            val hdr = nextHdr ?: readExactlyOrNull(stream, 8) ?: break
+            nextHdr = null
+            if (hdr.size < 8) break
+            var headerBytes = 8L
+            val size32 = readIntBE(hdr, 0).toLong() and 0xFFFFFFFFL
+            val type = String(hdr, 4, 4, Charsets.US_ASCII)
+            val payloadSize: Long = when {
+                size32 == 1L -> {
+                    val ext = readExactlyOrNull(stream, 8) ?: break
+                    headerBytes = 16L
+                    val size64 = readLongBE(ext, 0)
+                    if (size64 < 16L) break
+                    size64 - 16L
+                }
+                size32 == 0L -> {
+                    if (maxScopeBytes == Long.MAX_VALUE) -1L else (maxScopeBytes - consumed - headerBytes).coerceAtLeast(0L)
+                }
+                size32 < 8L -> break
+                else -> size32 - 8L
+            }
+            consumed += headerBytes
+            val boundedPayload = if (payloadSize < 0L) {
+                -1L
+            } else {
+                minOf(payloadSize, (maxScopeBytes - consumed).coerceAtLeast(0L))
+            }
+
+            when (type) {
+                "moov" -> {
+                    if (depth < 2) {
+                        val scope = if (boundedPayload < 0L) Long.MAX_VALUE else boundedPayload
+                        walkMp4BoxesForLyrics(stream, null, scope, depth + 1)?.let { return it }
+                        if (boundedPayload < 0L) break
+                    } else if (boundedPayload > 0L) {
+                        try {
+                            skipFully(stream, boundedPayload)
+                        } catch (_: EOFException) {
+                            break
+                        }
+                    }
+                }
+                "udta", "meta", "ilst" -> {
+                    val limit = if (boundedPayload in 0..MAX_MP4_META_BYTES.toLong()) {
+                        boundedPayload.toInt()
+                    } else {
+                        MAX_MP4_META_BYTES
+                    }
+                    val bytes = readUpTo(stream, limit)
+                    scanMp4BytesForLyrics(bytes)?.let { return it }
+                    val leftover = if (boundedPayload > bytes.size) boundedPayload - bytes.size else 0L
+                    if (leftover > 0L) {
+                        try {
+                            skipFully(stream, leftover)
+                        } catch (_: EOFException) {
+                            break
+                        }
+                    }
+                    if (boundedPayload < 0L) break
+                }
+                else -> {
+                    if (boundedPayload < 0L) break
+                    if (boundedPayload > 0L) {
+                        try {
+                            skipFully(stream, boundedPayload)
+                        } catch (_: EOFException) {
+                            break
+                        }
+                    }
+                }
+            }
+            if (boundedPayload < 0L) break
+            consumed += boundedPayload
+        }
+        return null
+    }
+
+    private fun scanMp4BytesForLyrics(bytes: ByteArray): String? {
         if (bytes.size < 16) return null
         val marker = byteArrayOf(0xA9.toByte(), 'l'.code.toByte(), 'y'.code.toByte(), 'r'.code.toByte())
         var searchFrom = 0
@@ -292,6 +397,14 @@ object EmbeddedLyricsReader {
             ((buf[offset + 1].toInt() and 0xFF) shl 16) or
             ((buf[offset + 2].toInt() and 0xFF) shl 8) or
             (buf[offset + 3].toInt() and 0xFF)
+
+    private fun readLongBE(buf: ByteArray, offset: Int): Long {
+        var v = 0L
+        for (i in 0 until 8) {
+            v = (v shl 8) or (buf[offset + i].toLong() and 0xFFL)
+        }
+        return v
+    }
 
     private fun readIntLE(buf: ByteArray, offset: Int): Int =
         (buf[offset].toInt() and 0xFF) or

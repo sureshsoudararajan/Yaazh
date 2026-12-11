@@ -170,4 +170,28 @@ class YaazhWidgetTest {
         assertTrue(largeEnabled.findViewById<View>(R.id.widget_btn_prev).isEnabled)
         assertTrue(largeEnabled.findViewById<View>(R.id.widget_btn_next).isEnabled)
     }
+
+    @Test
+    fun `center crop bounds preserve 1to1 square aspect ratio and recycle source bitmap`() {
+        assertEquals(CropBounds(350, 0, 1250, 900), computeCenterCropBounds(1600, 900))
+        assertEquals(CropBounds(0, 350, 900, 1250), computeCenterCropBounds(900, 1600))
+        assertEquals(CropBounds(0, 0, 500, 500), computeCenterCropBounds(500, 500))
+
+        val wideSource = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+        val cropped = cropRoundedSquareBitmap(wideSource, sizePx = 48, radiusPx = 12f)
+        assertEquals(48, cropped.width)
+        assertEquals(48, cropped.height)
+        assertTrue(wideSource.isRecycled)
+        assertFalse(cropped.isRecycled)
+        cropped.recycle()
+    }
+
+    @Test
+    fun `only primary compact receiver processes refresh broadcasts to avoid duplicate updates`() {
+        assertTrue(shouldProcessWidgetBroadcast(handlesRefreshBroadcast = true, WidgetActions.ACTION_REFRESH))
+        assertFalse(shouldProcessWidgetBroadcast(handlesRefreshBroadcast = false, WidgetActions.ACTION_REFRESH))
+        assertTrue(shouldProcessWidgetBroadcast(handlesRefreshBroadcast = false, WidgetActions.ACTION_TOGGLE_PLAY))
+        assertTrue(shouldProcessWidgetBroadcast(handlesRefreshBroadcast = false, WidgetActions.ACTION_NEXT))
+        assertTrue(shouldProcessWidgetBroadcast(handlesRefreshBroadcast = false, WidgetActions.ACTION_PREVIOUS))
+    }
 }

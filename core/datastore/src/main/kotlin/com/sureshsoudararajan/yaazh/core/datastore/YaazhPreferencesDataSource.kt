@@ -28,13 +28,17 @@ import com.sureshsoudararajan.yaazh.core.model.SortOrder
 import com.sureshsoudararajan.yaazh.core.model.ThemeMode
 import com.sureshsoudararajan.yaazh.core.model.ThemePreset
 import com.sureshsoudararajan.yaazh.core.model.WidgetThemeStyle
+import com.sureshsoudararajan.yaazh.core.model.normalizeLrclibBaseUrl
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -66,7 +70,9 @@ class YaazhPreferencesDataSource @Inject constructor(
     @ApplicationContext context: Context,
     private val dataStore: DataStore<Preferences>,
 ) {
-    private val positionPrefs = context.getSharedPreferences("yaazh_playback_position", Context.MODE_PRIVATE)
+    private val positionPrefs by lazy {
+        context.getSharedPreferences("yaazh_playback_position", Context.MODE_PRIVATE)
+    }
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
@@ -104,6 +110,7 @@ class YaazhPreferencesDataSource @Inject constructor(
         val SHAKE_TO_SKIP = booleanPreferencesKey("shake_to_skip")
         val LYRIC_FONT_SIZE_SP = intPreferencesKey("lyric_font_size_sp")
         val FETCH_LYRICS_ONLINE = booleanPreferencesKey("fetch_lyrics_online")
+        val LRCLIB_BASE_URL = stringPreferencesKey("lrclib_base_url")
         val PREFER_SYNCED_LYRICS = booleanPreferencesKey("prefer_synced_lyrics")
         val AUTO_SCAN_ON_STARTUP = booleanPreferencesKey("auto_scan_on_startup")
         val LARGE_FILE_THRESHOLD_MB = intPreferencesKey("large_file_threshold_mb")
@@ -181,7 +188,8 @@ class YaazhPreferencesDataSource @Inject constructor(
             headsetBehavior = enumOrDefault(prefs[Keys.HEADSET_BEHAVIOR], HeadsetBehavior.PAUSE_ON_UNPLUG),
             shakeToSkipEnabled = prefs[Keys.SHAKE_TO_SKIP] ?: false,
             lyricFontSizeSp = (prefs[Keys.LYRIC_FONT_SIZE_SP] ?: 18).coerceIn(12, 32),
-            fetchLyricsOnline = prefs[Keys.FETCH_LYRICS_ONLINE] ?: true,
+            fetchLyricsOnline = prefs[Keys.FETCH_LYRICS_ONLINE] ?: false,
+            lrclibBaseUrl = normalizeLrclibBaseUrl(prefs[Keys.LRCLIB_BASE_URL]),
             preferSyncedLyrics = prefs[Keys.PREFER_SYNCED_LYRICS] ?: true,
             autoScanOnStartup = prefs[Keys.AUTO_SCAN_ON_STARTUP] ?: true,
             largeFileThresholdMb = (prefs[Keys.LARGE_FILE_THRESHOLD_MB] ?: 25).coerceIn(5, 500),
@@ -302,7 +310,8 @@ class YaazhPreferencesDataSource @Inject constructor(
                 headsetBehavior = enumOrDefault(prefs[Keys.HEADSET_BEHAVIOR], HeadsetBehavior.PAUSE_ON_UNPLUG),
                 shakeToSkipEnabled = prefs[Keys.SHAKE_TO_SKIP] ?: false,
                 lyricFontSizeSp = prefs[Keys.LYRIC_FONT_SIZE_SP] ?: 18,
-                fetchLyricsOnline = prefs[Keys.FETCH_LYRICS_ONLINE] ?: true,
+                fetchLyricsOnline = prefs[Keys.FETCH_LYRICS_ONLINE] ?: false,
+                lrclibBaseUrl = normalizeLrclibBaseUrl(prefs[Keys.LRCLIB_BASE_URL]),
                 preferSyncedLyrics = prefs[Keys.PREFER_SYNCED_LYRICS] ?: true,
                 autoScanOnStartup = prefs[Keys.AUTO_SCAN_ON_STARTUP] ?: true,
                 largeFileThresholdMb = prefs[Keys.LARGE_FILE_THRESHOLD_MB] ?: 25,
@@ -322,6 +331,7 @@ class YaazhPreferencesDataSource @Inject constructor(
             prefs[Keys.SHAKE_TO_SKIP] = updated.shakeToSkipEnabled
             prefs[Keys.LYRIC_FONT_SIZE_SP] = updated.lyricFontSizeSp.coerceIn(12, 32)
             prefs[Keys.FETCH_LYRICS_ONLINE] = updated.fetchLyricsOnline
+            prefs[Keys.LRCLIB_BASE_URL] = normalizeLrclibBaseUrl(updated.lrclibBaseUrl)
             prefs[Keys.PREFER_SYNCED_LYRICS] = updated.preferSyncedLyrics
             prefs[Keys.AUTO_SCAN_ON_STARTUP] = updated.autoScanOnStartup
             prefs[Keys.LARGE_FILE_THRESHOLD_MB] = updated.largeFileThresholdMb.coerceIn(5, 500)
@@ -332,8 +342,11 @@ class YaazhPreferencesDataSource @Inject constructor(
         dataStore.edit { it[Keys.EXCLUDED_FOLDERS] = folders }
     }
 
-    suspend fun setSafTreeUris(uris: Set<String>) {
-        dataStore.edit { it[Keys.SAF_TREE_URIS] = uris }
+    suspend fun updateSafTreeUris(transform: (Set<String>) -> Set<String>) {
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.SAF_TREE_URIS].orEmpty()
+            prefs[Keys.SAF_TREE_URIS] = transform(current)
+        }
     }
 
     suspend fun setSongSortOrder(sortOrder: SortOrder) {
@@ -353,6 +366,14 @@ class YaazhPreferencesDataSource @Inject constructor(
             }
             apply()
         }
+    }
+
+    fun clearLastPlaybackPosition() {
+        positionPrefs.edit()
+            .remove(PREF_LAST_PLAYED_SONG_ID)
+            .remove(PREF_LAST_PLAYED_POS_MS)
+            .remove(PREF_LAST_PLAYED_QUEUE_IDS)
+            .apply()
     }
 
     fun getLastPlaybackPosition(): Pair<Long, Long> {
@@ -427,7 +448,11 @@ class YaazhPreferencesDataSource @Inject constructor(
     }
 
     suspend fun resetAll() {
-        dataStore.edit { it.clear() }
+        resetPreferencesAndPositionPrefs(
+            clearDataStore = { dataStore.edit { it.clear() } },
+            clearPositionPrefs = { clearLastPlaybackPosition() },
+            ioDispatcher = Dispatchers.IO,
+        )
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
@@ -454,4 +479,15 @@ internal fun decodeQueueIds(raw: String?): List<Long> {
     if (raw.isNullOrBlank()) return emptyList()
     return raw.split(',')
         .mapNotNull { token -> token.trim().toLongOrNull()?.takeIf { it > 0L } }
+}
+
+internal suspend inline fun resetPreferencesAndPositionPrefs(
+    crossinline clearDataStore: suspend () -> Unit,
+    crossinline clearPositionPrefs: () -> Unit,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    clearDataStore()
+    withContext(ioDispatcher) {
+        clearPositionPrefs()
+    }
 }

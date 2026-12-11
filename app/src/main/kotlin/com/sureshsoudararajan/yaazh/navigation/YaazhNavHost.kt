@@ -47,8 +47,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.sureshsoudararajan.yaazh.core.model.Album
+import com.sureshsoudararajan.yaazh.core.model.Artist
 import com.sureshsoudararajan.yaazh.core.model.LibraryCategory
 import com.sureshsoudararajan.yaazh.core.model.PlaybackState
+import com.sureshsoudararajan.yaazh.core.model.Playlist
 import com.sureshsoudararajan.yaazh.core.ui.components.MiniPlayerBar
 import com.sureshsoudararajan.yaazh.core.ui.theme.LocalAppearancePreferences
 import com.sureshsoudararajan.yaazh.feature.equalizer.EqualizerRoute
@@ -130,10 +133,29 @@ fun YaazhAppShell(
         }
     }
 
+    fun navigateSingleTop(route: String) {
+        navController.navigate(route) { launchSingleTop = true }
+    }
+
+    fun openAlbum(album: Album) {
+        libraryViewModel.openAlbumFromHome(album)
+        navigateTopLevel(TopLevelDestination.LIBRARY)
+    }
+
+    fun openArtist(artist: Artist) {
+        libraryViewModel.openArtistFromHome(artist)
+        navigateTopLevel(TopLevelDestination.LIBRARY)
+    }
+
+    fun openPlaylist(playlist: Playlist) {
+        playlistViewModel.openPlaylist(playlist.id)
+        navigateTopLevel(TopLevelDestination.PLAYLISTS)
+    }
+
     LaunchedEffect(pendingShortcut) {
         when (pendingShortcut) {
             ShortcutDestination.SEARCH -> {
-                navController.navigate(YaazhRoutes.SEARCH) { launchSingleTop = true }
+                navigateSingleTop(YaazhRoutes.SEARCH)
                 onShortcutConsumed()
             }
             is ShortcutDestination.LIBRARY_CATEGORY -> {
@@ -187,21 +209,12 @@ fun YaazhAppShell(
             composable(TopLevelDestination.HOME.route) {
                 HomeRoute(
                     modifier = Modifier.padding(bottom = bottomChromeHeightDp),
-                    onOpenSearch = { navController.navigate(YaazhRoutes.SEARCH) { launchSingleTop = true } },
+                    onOpenSearch = { navigateSingleTop(YaazhRoutes.SEARCH) },
                     onOpenLibrary = { navigateTopLevel(TopLevelDestination.LIBRARY) },
-                    onOpenEqualizer = { navController.navigate(YaazhRoutes.EQUALIZER) },
-                    onOpenAlbum = { album ->
-                        libraryViewModel.openAlbumFromHome(album)
-                        navigateTopLevel(TopLevelDestination.LIBRARY)
-                    },
-                    onOpenArtist = { artist ->
-                        libraryViewModel.openArtistFromHome(artist)
-                        navigateTopLevel(TopLevelDestination.LIBRARY)
-                    },
-                    onOpenPlaylist = { playlist ->
-                        playlistViewModel.openPlaylist(playlist.id)
-                        navigateTopLevel(TopLevelDestination.PLAYLISTS)
-                    },
+                    onOpenEqualizer = { navigateSingleTop(YaazhRoutes.EQUALIZER) },
+                    onOpenAlbum = ::openAlbum,
+                    onOpenArtist = ::openArtist,
+                    onOpenPlaylist = ::openPlaylist,
                 )
             }
             composable(TopLevelDestination.LIBRARY.route) {
@@ -216,7 +229,12 @@ fun YaazhAppShell(
                 )
             }
             composable(YaazhRoutes.SEARCH) {
-                SearchRoute(onBack = { navController.popBackStack() })
+                SearchRoute(
+                    onBack = { navController.popBackStack() },
+                    onOpenAlbum = ::openAlbum,
+                    onOpenArtist = ::openArtist,
+                    onOpenPlaylist = ::openPlaylist,
+                )
             }
             composable(TopLevelDestination.PLAYLISTS.route) {
                 PlaylistRoute(
@@ -227,9 +245,9 @@ fun YaazhAppShell(
             composable(TopLevelDestination.SETTINGS.route) {
                 SettingsRoute(
                     modifier = Modifier.padding(bottom = bottomChromeHeightDp),
-                    onOpenEqualizer = { navController.navigate(YaazhRoutes.EQUALIZER) },
-                    onOpenAppearance = { navController.navigate(YaazhRoutes.APPEARANCE) },
-                    onOpenAbout = { navController.navigate(YaazhRoutes.ABOUT) },
+                    onOpenEqualizer = { navigateSingleTop(YaazhRoutes.EQUALIZER) },
+                    onOpenAppearance = { navigateSingleTop(YaazhRoutes.APPEARANCE) },
+                    onOpenAbout = { navigateSingleTop(YaazhRoutes.ABOUT) },
                     appVersionName = appVersionName,
                     appVersionCode = appVersionCode,
                 )
@@ -243,7 +261,7 @@ fun YaazhAppShell(
             composable(YaazhRoutes.NOW_PLAYING) {
                 NowPlayingRoute(
                     onBack = { navController.popBackStack() },
-                    onOpenEqualizer = { navController.navigate(YaazhRoutes.EQUALIZER) },
+                    onOpenEqualizer = { navigateSingleTop(YaazhRoutes.EQUALIZER) },
                     viewModel = playerViewModel,
                 )
             }
@@ -272,7 +290,7 @@ fun YaazhAppShell(
                             snackbarHostState.showSnackbar("No next song")
                         }
                     },
-                    onClick = { navController.navigate(YaazhRoutes.NOW_PLAYING) },
+                    onClick = { navigateSingleTop(YaazhRoutes.NOW_PLAYING) },
                 )
                 NavigationBar {
                     TopLevelDestination.entries.forEach { destination ->

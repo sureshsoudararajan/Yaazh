@@ -49,9 +49,9 @@ class SearchRepositoryImpl @Inject constructor(
             songsFlow,
             songDao.searchSongsLike(trimmed),
             playlistDao.observePlaylists(),
-        ) { ftsEntities, likeEntities, playlistEntities ->
-            val songs = (ftsEntities + likeEntities)
-                .distinctBy { it.id }
+        ) { ftsRows, likeRows, playlistEntities ->
+            val songs = (ftsRows + likeRows)
+                .distinctBy { it.song.id }
                 .map { it.toDomain() }
 
             val albums = songs

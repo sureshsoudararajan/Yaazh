@@ -265,20 +265,53 @@ private suspend fun loadRoundedArtworkBitmap(
             }
         } ?: return@runCatching null
 
-        val scaled = Bitmap.createScaledBitmap(raw, sizePx, sizePx, true)
-        if (scaled !== raw) raw.recycle()
-        val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        if (raw.width <= 0 || raw.height <= 0 || sizePx <= 0) {
+            if (!raw.isRecycled) raw.recycle()
+            return@runCatching null
+        }
+        cropRoundedSquareBitmap(raw, sizePx, radiusPx)
+    }.getOrNull()
+}
+
+internal data class CropBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+)
+
+internal fun computeCenterCropBounds(srcWidth: Int, srcHeight: Int): CropBounds {
+    val w = srcWidth.coerceAtLeast(1)
+    val h = srcHeight.coerceAtLeast(1)
+    val side = minOf(w, h)
+    val left = (w - side) / 2
+    val top = (h - side) / 2
+    return CropBounds(left = left, top = top, right = left + side, bottom = top + side)
+}
+
+internal fun cropRoundedSquareBitmap(
+    source: Bitmap,
+    sizePx: Int,
+    radiusPx: Float,
+): Bitmap {
+    val target = sizePx.coerceAtLeast(1)
+    val output = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
+    try {
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val rect = Rect(0, 0, sizePx, sizePx)
-        val rectF = RectF(rect)
+        val dstRect = Rect(0, 0, target, target)
         canvas.drawARGB(0, 0, 0, 0)
-        canvas.drawRoundRect(rectF, radiusPx, radiusPx, paint)
+        canvas.drawRoundRect(RectF(dstRect), radiusPx, radiusPx, paint)
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-        canvas.drawBitmap(scaled, rect, rect, paint)
-        scaled.recycle()
-        output
-    }.getOrNull()
+        val crop = computeCenterCropBounds(source.width, source.height)
+        val srcRect = Rect(crop.left, crop.top, crop.right, crop.bottom)
+        canvas.drawBitmap(source, srcRect, dstRect, paint)
+        return output
+    } finally {
+        if (source !== output && !source.isRecycled) {
+            source.recycle()
+        }
+    }
 }
 
 private fun decodeSampledContentUri(context: Context, uri: Uri, targetSize: Int): Bitmap? {
@@ -319,6 +352,8 @@ private fun decodeSampledFile(path: String, targetSize: Int): Bitmap? {
 
 abstract class BaseYaazhWidgetReceiver : AppWidgetProvider() {
 
+    protected open val handlesRefreshBroadcast: Boolean = false
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -347,13 +382,7 @@ abstract class BaseYaazhWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action ?: return
-        if (action in setOf(
-                WidgetActions.ACTION_REFRESH,
-                WidgetActions.ACTION_TOGGLE_PLAY,
-                WidgetActions.ACTION_NEXT,
-                WidgetActions.ACTION_PREVIOUS,
-            )
-        ) {
+        if (shouldProcessWidgetBroadcast(handlesRefreshBroadcast, action)) {
             val pendingResult = runCatching { goAsync() }.getOrNull()
             YaazhWidgetUpdater.handleBroadcastAction(context, action) {
                 runCatching { pendingResult?.finish() }
@@ -362,7 +391,9 @@ abstract class BaseYaazhWidgetReceiver : AppWidgetProvider() {
     }
 }
 
-class YaazhCompactWidgetReceiver : BaseYaazhWidgetReceiver()
+class YaazhCompactWidgetReceiver : BaseYaazhWidgetReceiver() {
+    override val handlesRefreshBroadcast: Boolean = true
+}
 
 class YaazhLargeWidgetReceiver : BaseYaazhWidgetReceiver()
 
@@ -492,6 +523,7 @@ object YaazhWidgetUpdater {
             null
         }
 
+        val sharedShapes = HashMap<ShapeBitmapKey, Bitmap>()
         try {
             if (compactIds.isNotEmpty()) {
                 compactIds.forEach { id ->
@@ -506,6 +538,7 @@ object YaazhWidgetUpdater {
                         widthDp = widthDp,
                         heightDp = heightDp,
                         isServiceActive = isServiceActive,
+                        shapeCache = sharedShapes,
                     )
                     runCatching { manager.updateAppWidget(id, compactRv) }
                 }
@@ -523,6 +556,7 @@ object YaazhWidgetUpdater {
                         widthDp = widthDp,
                         heightDp = heightDp,
                         isServiceActive = isServiceActive,
+                        shapeCache = sharedShapes,
                     )
                     runCatching { manager.updateAppWidget(id, largeRv) }
                 }
@@ -530,6 +564,60 @@ object YaazhWidgetUpdater {
         } finally {
             thumbCompact?.recycle()
             thumbLarge?.recycle()
+            sharedShapes.values.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+    }
+
+    internal data class ShapeBitmapKey(
+        val isCircle: Boolean,
+        val widthPx: Int,
+        val heightPx: Int,
+        val colorArgb: Int,
+        val cornerRadiusTenths: Int,
+    )
+
+    private fun obtainRoundedRectBitmap(
+        shapeCache: MutableMap<ShapeBitmapKey, Bitmap>?,
+        widthPx: Int,
+        heightPx: Int,
+        colorArgb: Int,
+        cornerRadiusPx: Float,
+    ): Bitmap {
+        if (shapeCache == null) {
+            return renderRoundedRectBitmap(widthPx, heightPx, colorArgb, cornerRadiusPx)
+        }
+        val key = ShapeBitmapKey(
+            isCircle = false,
+            widthPx = widthPx.coerceAtLeast(2),
+            heightPx = heightPx.coerceAtLeast(2),
+            colorArgb = colorArgb,
+            cornerRadiusTenths = (cornerRadiusPx * 10f).roundToInt(),
+        )
+        return shapeCache.getOrPut(key) {
+            renderRoundedRectBitmap(widthPx, heightPx, colorArgb, cornerRadiusPx)
+        }
+    }
+
+    private fun obtainCircleBitmap(
+        shapeCache: MutableMap<ShapeBitmapKey, Bitmap>?,
+        sizePx: Int,
+        colorArgb: Int,
+    ): Bitmap {
+        if (shapeCache == null) {
+            return renderCircleBitmap(sizePx, colorArgb)
+        }
+        val s = sizePx.coerceIn(2, 128)
+        val key = ShapeBitmapKey(
+            isCircle = true,
+            widthPx = s,
+            heightPx = s,
+            colorArgb = colorArgb,
+            cornerRadiusTenths = 0,
+        )
+        return shapeCache.getOrPut(key) {
+            renderCircleBitmap(s, colorArgb)
         }
     }
 
@@ -541,6 +629,7 @@ object YaazhWidgetUpdater {
         widthDp: Int = 320,
         heightDp: Int = 72,
         isServiceActive: Boolean = false,
+        shapeCache: MutableMap<ShapeBitmapKey, Bitmap>? = null,
     ): RemoteViews {
         val density = context.resources.displayMetrics.density.coerceIn(1f, 2f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -551,7 +640,8 @@ object YaazhWidgetUpdater {
         val rv = RemoteViews(context.packageName, R.layout.widget_live_compact)
         rv.setImageViewBitmap(
             R.id.widget_bg,
-            renderRoundedRectBitmap(
+            obtainRoundedRectBitmap(
+                shapeCache = shapeCache,
                 widthPx = (widthDp * density).roundToInt(),
                 heightPx = (heightDp * density).roundToInt(),
                 colorArgb = style.surfaceArgb,
@@ -566,7 +656,7 @@ object YaazhWidgetUpdater {
         } else {
             rv.setImageViewBitmap(
                 R.id.widget_thumb,
-                renderRoundedRectBitmap(thumbPx, thumbPx, style.badgeBgArgb, 14f * density),
+                obtainRoundedRectBitmap(shapeCache, thumbPx, thumbPx, style.badgeBgArgb, 14f * density),
             )
             rv.setViewVisibility(R.id.widget_thumb_icon, View.VISIBLE)
             setCrispVectorIcon(rv, R.id.widget_thumb_icon, R.drawable.ic_widget_music, style.badgeContentArgb)
@@ -593,13 +683,14 @@ object YaazhWidgetUpdater {
                 receiverClass = YaazhCompactWidgetReceiver::class.java,
                 action = WidgetActions.ACTION_PREVIOUS,
                 requestCode = 101,
+                shapeCache = shapeCache,
             )
         }
 
         val playSizePx = (42f * density).roundToInt()
         rv.setImageViewBitmap(
             R.id.widget_btn_play_bg,
-            renderCircleBitmap(playSizePx, style.accentArgb),
+            obtainCircleBitmap(shapeCache, playSizePx, style.accentArgb),
         )
         setCrispVectorIcon(
             rv = rv,
@@ -629,6 +720,7 @@ object YaazhWidgetUpdater {
             receiverClass = YaazhCompactWidgetReceiver::class.java,
             action = WidgetActions.ACTION_NEXT,
             requestCode = 103,
+            shapeCache = shapeCache,
         )
 
         rv.setOnClickPendingIntent(R.id.widget_root, launchAppIntent(context, 100))
@@ -643,6 +735,7 @@ object YaazhWidgetUpdater {
         widthDp: Int = 320,
         heightDp: Int = 164,
         isServiceActive: Boolean = false,
+        shapeCache: MutableMap<ShapeBitmapKey, Bitmap>? = null,
     ): RemoteViews {
         val density = context.resources.displayMetrics.density.coerceIn(1f, 2f)
         val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -653,7 +746,8 @@ object YaazhWidgetUpdater {
         val rv = RemoteViews(context.packageName, R.layout.widget_live_large)
         rv.setImageViewBitmap(
             R.id.widget_bg,
-            renderRoundedRectBitmap(
+            obtainRoundedRectBitmap(
+                shapeCache = shapeCache,
                 widthPx = (widthDp * density).roundToInt(),
                 heightPx = (heightDp * density).roundToInt(),
                 colorArgb = style.surfaceArgb,
@@ -668,7 +762,7 @@ object YaazhWidgetUpdater {
         } else {
             rv.setImageViewBitmap(
                 R.id.widget_thumb,
-                renderRoundedRectBitmap(thumbPx, thumbPx, style.badgeBgArgb, 18f * density),
+                obtainRoundedRectBitmap(shapeCache, thumbPx, thumbPx, style.badgeBgArgb, 18f * density),
             )
             rv.setViewVisibility(R.id.widget_thumb_icon, View.VISIBLE)
             setCrispVectorIcon(rv, R.id.widget_thumb_icon, R.drawable.ic_widget_music, style.badgeContentArgb)
@@ -676,7 +770,8 @@ object YaazhWidgetUpdater {
 
         rv.setImageViewBitmap(
             R.id.widget_badge_bg,
-            renderRoundedRectBitmap(
+            obtainRoundedRectBitmap(
+                shapeCache = shapeCache,
                 widthPx = (96f * density).roundToInt(),
                 heightPx = (20f * density).roundToInt(),
                 colorArgb = style.badgeBgArgb,
@@ -702,7 +797,8 @@ object YaazhWidgetUpdater {
         val innerWidthDp = (widthDp - 28).coerceAtLeast(180)
         rv.setImageViewBitmap(
             R.id.widget_inner_bg,
-            renderRoundedRectBitmap(
+            obtainRoundedRectBitmap(
+                shapeCache = shapeCache,
                 widthPx = (innerWidthDp * density).roundToInt(),
                 heightPx = (56f * density).roundToInt(),
                 colorArgb = style.innerArgb,
@@ -726,6 +822,7 @@ object YaazhWidgetUpdater {
                 receiverClass = YaazhLargeWidgetReceiver::class.java,
                 action = WidgetActions.ACTION_PREVIOUS,
                 requestCode = 201,
+                shapeCache = shapeCache,
             )
         }
 
@@ -733,7 +830,8 @@ object YaazhWidgetUpdater {
         val pillHeightPx = (42f * density).roundToInt()
         rv.setImageViewBitmap(
             R.id.widget_play_pill_bg,
-            renderRoundedRectBitmap(
+            obtainRoundedRectBitmap(
+                shapeCache = shapeCache,
                 widthPx = (pillWidthDp * density).roundToInt(),
                 heightPx = pillHeightPx,
                 colorArgb = style.accentArgb,
@@ -770,6 +868,7 @@ object YaazhWidgetUpdater {
             receiverClass = YaazhLargeWidgetReceiver::class.java,
             action = WidgetActions.ACTION_NEXT,
             requestCode = 203,
+            shapeCache = shapeCache,
         )
 
         rv.setOnClickPendingIntent(R.id.widget_root, launchAppIntent(context, 200))
@@ -833,6 +932,7 @@ object YaazhWidgetUpdater {
         receiverClass: Class<*>,
         action: String,
         requestCode: Int,
+        shapeCache: MutableMap<ShapeBitmapKey, Bitmap>? = null,
     ) {
         val bgArgb = if (enabled) {
             style.controlBtnArgb
@@ -847,7 +947,7 @@ object YaazhWidgetUpdater {
         } else {
             ColorUtils.setAlphaComponent(style.titleArgb, 97)
         }
-        rv.setImageViewBitmap(bgId, renderCircleBitmap(sizePx, bgArgb))
+        rv.setImageViewBitmap(bgId, obtainCircleBitmap(shapeCache, sizePx, bgArgb))
         setCrispVectorIcon(rv, iconId, iconRes, iconTint)
         rv.setBoolean(buttonId, "setEnabled", enabled)
         rv.setOnClickPendingIntent(
@@ -859,6 +959,18 @@ object YaazhWidgetUpdater {
             },
         )
     }
+}
+
+internal fun shouldProcessWidgetBroadcast(
+    handlesRefreshBroadcast: Boolean,
+    action: String,
+): Boolean = when (action) {
+    WidgetActions.ACTION_REFRESH -> handlesRefreshBroadcast
+    WidgetActions.ACTION_TOGGLE_PLAY,
+    WidgetActions.ACTION_NEXT,
+    WidgetActions.ACTION_PREVIOUS,
+    -> true
+    else -> false
 }
 
 internal fun shouldOpenAppForWidgetPlay(

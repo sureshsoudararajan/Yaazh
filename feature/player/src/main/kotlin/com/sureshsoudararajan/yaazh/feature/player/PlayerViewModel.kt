@@ -50,7 +50,13 @@ data class PlayerUiState(
     val manualSearchError: String? = null,
     val metadataDraft: MetadataEditRequest? = null,
     val statusMessage: String? = null,
+    val pendingOnlineLyricsAction: PendingOnlineLyricsAction? = null,
 )
+
+sealed interface PendingOnlineLyricsAction {
+    data class FetchOnline(val customQuery: String?) : PendingOnlineLyricsAction
+    data class ManualSearch(val titleQuery: String, val artistQuery: String) : PendingOnlineLyricsAction
+}
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
@@ -70,6 +76,7 @@ class PlayerViewModel @Inject constructor(
     private val metadataDraftFlow = MutableStateFlow<MetadataEditRequest?>(null)
     val metadataDraft: StateFlow<MetadataEditRequest?> = metadataDraftFlow.asStateFlow()
     private val statusMessageFlow = MutableStateFlow<String?>(null)
+    private val pendingOnlineLyricsActionFlow = MutableStateFlow<PendingOnlineLyricsAction?>(null)
 
     init {
         viewModelScope.launch {
@@ -149,7 +156,8 @@ class PlayerViewModel @Inject constructor(
         preferencesRepository.appearancePreferences,
         preferencesRepository.playbackPreferences,
         lyricsAndFlagsFlow,
-    ) { pb, appearance, pbPrefs, panel ->
+        pendingOnlineLyricsActionFlow,
+    ) { pb, appearance, pbPrefs, panel, pendingOnlineAction ->
         PlayerUiState(
             playbackState = pb,
             appearance = appearance,
@@ -161,6 +169,7 @@ class PlayerViewModel @Inject constructor(
             manualSearchError = panel.manualSearch.third,
             metadataDraft = panel.metadataDraft,
             statusMessage = panel.statusMessage,
+            pendingOnlineLyricsAction = pendingOnlineAction,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -256,18 +265,27 @@ class PlayerViewModel @Inject constructor(
         val song = uiState.value.playbackState.currentSong ?: return
         if (isFetchingLyricsFlow.value) return
         viewModelScope.launch {
-            isFetchingLyricsFlow.value = true
-            try {
-                when (val res = lyricsRepository.fetchOnlineLyrics(song, customQuery)) {
-                    is AppResult.Success -> {
-                        lyricsFlow.value = res.data
-                        statusMessageFlow.value = "Lyrics fetched & saved offline"
-                    }
-                    is AppResult.Error -> statusMessageFlow.value = res.message
-                }
-            } finally {
-                isFetchingLyricsFlow.value = false
+            if (!preferencesRepository.playbackPreferences.first().fetchLyricsOnline) {
+                pendingOnlineLyricsActionFlow.value = PendingOnlineLyricsAction.FetchOnline(customQuery)
+                return@launch
             }
+            executeFetchOnlineLyrics(song, customQuery)
+        }
+    }
+
+    private suspend fun executeFetchOnlineLyrics(song: Song, customQuery: String?) {
+        if (isFetchingLyricsFlow.value) return
+        isFetchingLyricsFlow.value = true
+        try {
+            when (val res = lyricsRepository.fetchOnlineLyrics(song, customQuery)) {
+                is AppResult.Success -> {
+                    lyricsFlow.value = res.data
+                    statusMessageFlow.value = "Lyrics fetched & saved offline"
+                }
+                is AppResult.Error -> statusMessageFlow.value = res.message
+            }
+        } finally {
+            isFetchingLyricsFlow.value = false
         }
     }
 
@@ -276,16 +294,27 @@ class PlayerViewModel @Inject constructor(
         if (isFetchingLyricsFlow.value) return
         viewModelScope.launch {
             isFetchingLyricsFlow.value = true
+            var askOnlineOptIn = false
             try {
                 when (val res = lyricsRepository.refreshLyricsForSong(song)) {
                     is AppResult.Success -> {
                         lyricsFlow.value = res.data
                         statusMessageFlow.value = "Lyrics refreshed"
                     }
-                    is AppResult.Error -> statusMessageFlow.value = res.message
+                    is AppResult.Error -> {
+                        val onlineEnabled = preferencesRepository.playbackPreferences.first().fetchLyricsOnline
+                        if (!onlineEnabled) {
+                            askOnlineOptIn = true
+                        } else {
+                            statusMessageFlow.value = res.message
+                        }
+                    }
                 }
             } finally {
                 isFetchingLyricsFlow.value = false
+            }
+            if (askOnlineOptIn) {
+                pendingOnlineLyricsActionFlow.value = PendingOnlineLyricsAction.FetchOnline(customQuery = null)
             }
         }
     }
@@ -293,24 +322,51 @@ class PlayerViewModel @Inject constructor(
     fun searchLyricsManually(titleQuery: String, artistQuery: String) {
         val song = uiState.value.playbackState.currentSong ?: return
         viewModelScope.launch {
-            isManualSearchingFlow.value = true
-            manualSearchErrorFlow.value = null
-            try {
-                when (val res = lyricsRepository.searchOnlineLyrics(song, titleQuery, artistQuery)) {
-                    is AppResult.Success -> {
-                        manualSearchResultsFlow.value = res.data
-                        if (res.data.isEmpty()) {
-                            manualSearchErrorFlow.value = "No matching records returned by LRCLIB."
-                        }
-                    }
-                    is AppResult.Error -> {
-                        manualSearchErrorFlow.value = res.message
+            if (!preferencesRepository.playbackPreferences.first().fetchLyricsOnline) {
+                pendingOnlineLyricsActionFlow.value = PendingOnlineLyricsAction.ManualSearch(titleQuery, artistQuery)
+                return@launch
+            }
+            executeManualSearch(song, titleQuery, artistQuery)
+        }
+    }
+
+    private suspend fun executeManualSearch(song: Song, titleQuery: String, artistQuery: String) {
+        isManualSearchingFlow.value = true
+        manualSearchErrorFlow.value = null
+        try {
+            when (val res = lyricsRepository.searchOnlineLyrics(song, titleQuery, artistQuery)) {
+                is AppResult.Success -> {
+                    manualSearchResultsFlow.value = res.data
+                    if (res.data.isEmpty()) {
+                        manualSearchErrorFlow.value = "No matching records returned by LRCLIB."
                     }
                 }
-            } finally {
-                isManualSearchingFlow.value = false
+                is AppResult.Error -> {
+                    manualSearchErrorFlow.value = res.message
+                }
+            }
+        } finally {
+            isManualSearchingFlow.value = false
+        }
+    }
+
+    fun confirmPendingOnlineLyrics(alwaysEnable: Boolean) {
+        val action = pendingOnlineLyricsActionFlow.value ?: return
+        pendingOnlineLyricsActionFlow.value = null
+        val song = uiState.value.playbackState.currentSong ?: return
+        viewModelScope.launch {
+            if (alwaysEnable) {
+                preferencesRepository.updatePlaybackPreferences { it.copy(fetchLyricsOnline = true) }
+            }
+            when (action) {
+                is PendingOnlineLyricsAction.FetchOnline -> executeFetchOnlineLyrics(song, action.customQuery)
+                is PendingOnlineLyricsAction.ManualSearch -> executeManualSearch(song, action.titleQuery, action.artistQuery)
             }
         }
+    }
+
+    fun dismissPendingOnlineLyrics() {
+        pendingOnlineLyricsActionFlow.value = null
     }
 
     fun selectManualCandidate(candidate: LyricsSearchCandidate) {

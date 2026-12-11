@@ -79,7 +79,11 @@ interface LibraryRepository {
 
 sealed interface DeleteSongsResult {
     data class Deleted(val count: Int) : DeleteSongsResult
-    data class RequiresConfirmation(val intentSender: Any, val pendingSongIds: List<Long>) : DeleteSongsResult
+    data class RequiresConfirmation(
+        val intentSender: Any,
+        val pendingSongIds: List<Long>,
+        val deferredSongIds: List<Long> = emptyList(),
+    ) : DeleteSongsResult
     data class Error(val message: String) : DeleteSongsResult
 }
 

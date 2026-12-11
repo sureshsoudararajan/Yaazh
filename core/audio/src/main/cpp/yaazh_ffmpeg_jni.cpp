@@ -28,6 +28,7 @@ namespace {
 
 constexpr int kIoBufferSize = 32 * 1024;
 constexpr int kMaxConsecutiveErrors = 64;
+constexpr int kMaxAttachedPicBytes = 24 * 1024 * 1024;
 
 JavaVM *gJvm = nullptr;
 
@@ -101,9 +102,10 @@ int avioReadPacket(void *opaque, uint8_t *buf, int bufSize) {
         detachIfNeeded(attached);
         return AVERROR_EOF;
     }
-    env->GetByteArrayRegion(session->transferArray, 0, read, reinterpret_cast<jbyte *>(buf));
+    int safeRead = std::min<int>(read, chunk);
+    env->GetByteArrayRegion(session->transferArray, 0, safeRead, reinterpret_cast<jbyte *>(buf));
     detachIfNeeded(attached);
-    return read;
+    return safeRead;
 }
 
 int64_t avioSeek(void *opaque, int64_t offset, int whence) {
@@ -227,9 +229,25 @@ FfmpegSession *openInternal(JNIEnv *env, jobject bridge, jboolean preferFloatPcm
     }
 
     session->bridgeGlobalRef = env->NewGlobalRef(bridge);
+    if (!session->bridgeGlobalRef) {
+        *outError = "Out of memory creating JNI bridge reference";
+        destroySession(env, session);
+        return nullptr;
+    }
     jbyteArray localArr = env->NewByteArray(kIoBufferSize);
+    if (env->ExceptionCheck() || !localArr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        *outError = "Out of memory allocating JNI transfer buffer";
+        destroySession(env, session);
+        return nullptr;
+    }
     session->transferArray = static_cast<jbyteArray>(env->NewGlobalRef(localArr));
     env->DeleteLocalRef(localArr);
+    if (!session->transferArray) {
+        *outError = "Out of memory creating JNI transfer buffer reference";
+        destroySession(env, session);
+        return nullptr;
+    }
 
     auto *ioBuffer = static_cast<uint8_t *>(av_malloc(kIoBufferSize));
     if (!ioBuffer) {
@@ -249,6 +267,11 @@ FfmpegSession *openInternal(JNIEnv *env, jobject bridge, jboolean preferFloatPcm
     }
 
     session->fmtCtx = avformat_alloc_context();
+    if (!session->fmtCtx) {
+        *outError = "Out of memory allocating AVFormatContext";
+        destroySession(env, session);
+        return nullptr;
+    }
     session->fmtCtx->pb = session->avioCtx;
     session->fmtCtx->flags |= AVFMT_FLAG_CUSTOM_IO;
 
@@ -406,14 +429,22 @@ Java_com_sureshsoudararajan_yaazh_core_audio_ffmpeg_FfmpegNativeBridge_nativeOpe
     std::string error;
     FfmpegSession *session = openInternal(env, bridge, preferFloatPcm, &error);
     jclass infoCls = env->FindClass("com/sureshsoudararajan/yaazh/core/audio/ffmpeg/FfmpegOpenResult");
+    if (!infoCls) {
+        if (session) destroySession(env, session);
+        return nullptr;
+    }
     jmethodID ctor = env->GetMethodID(
         infoCls,
         "<init>",
         "(JIIIJILjava/lang/String;ZLjava/lang/String;)V"
     );
+    if (!ctor) {
+        if (session) destroySession(env, session);
+        return nullptr;
+    }
     if (!session) {
-        jstring emptyCodec = env->NewStringUTF("");
-        jstring errStr = env->NewStringUTF(error.c_str());
+        jstring emptyCodec = safeJString(env, "");
+        jstring errStr = safeJString(env, error);
         return env->NewObject(infoCls, ctor, 0L, 0, 0, 0, 0L, 0, emptyCodec, JNI_FALSE, errStr);
     }
 
@@ -425,8 +456,8 @@ Java_com_sureshsoudararajan_yaazh_core_audio_ffmpeg_FfmpegNativeBridge_nativeOpe
     const char *codecName = session->codecCtx->codec && session->codecCtx->codec->name
         ? session->codecCtx->codec->name
         : "ffmpeg";
-    jstring codecJStr = env->NewStringUTF(codecName);
-    jstring emptyErr = env->NewStringUTF("");
+    jstring codecJStr = safeJString(env, codecName ? codecName : "ffmpeg");
+    jstring emptyErr = safeJString(env, "");
     return env->NewObject(
         infoCls,
         ctor,
@@ -584,11 +615,13 @@ Java_com_sureshsoudararajan_yaazh_core_audio_ffmpeg_FfmpegNativeBridge_nativePro
     JNIEnv *env, jobject, jobject bridge
 ) {
     jclass probeCls = env->FindClass("com/sureshsoudararajan/yaazh/core/audio/ffmpeg/FfmpegProbeInfo");
+    if (!probeCls) return nullptr;
     jmethodID ctor = env->GetMethodID(
         probeCls,
         "<init>",
         "(Ljava/lang/String;IIIIJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[B)V"
     );
+    if (!ctor) return nullptr;
 #if YAAZH_HAS_FFMPEG
     std::string error;
     FfmpegSession *session = openInternal(env, bridge, JNI_FALSE, &error);
@@ -612,9 +645,18 @@ Java_com_sureshsoudararajan_yaazh_core_audio_ffmpeg_FfmpegNativeBridge_nativePro
     jbyteArray artArray = nullptr;
     for (unsigned int i = 0; i < session->fmtCtx->nb_streams; ++i) {
         AVStream *s = session->fmtCtx->streams[i];
-        if ((s->disposition & AV_DISPOSITION_ATTACHED_PIC) && s->attached_pic.size > 0 && s->attached_pic.data) {
-            artArray = env->NewByteArray(s->attached_pic.size);
-            env->SetByteArrayRegion(artArray, 0, s->attached_pic.size, reinterpret_cast<const jbyte *>(s->attached_pic.data));
+        if ((s->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
+            s->attached_pic.size > 0 &&
+            s->attached_pic.size <= kMaxAttachedPicBytes &&
+            s->attached_pic.data) {
+            artArray = env->NewByteArray(static_cast<jsize>(s->attached_pic.size));
+            if (env->ExceptionCheck() || !artArray) {
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                artArray = nullptr;
+                LOGW("Skipping attached artwork of %d bytes due to JNI OOM", s->attached_pic.size);
+            } else {
+                env->SetByteArrayRegion(artArray, 0, static_cast<jsize>(s->attached_pic.size), reinterpret_cast<const jbyte *>(s->attached_pic.data));
+            }
             break;
         }
     }
@@ -622,7 +664,7 @@ Java_com_sureshsoudararajan_yaazh_core_audio_ffmpeg_FfmpegNativeBridge_nativePro
     jobject result = env->NewObject(
         probeCls,
         ctor,
-        env->NewStringUTF(codecName),
+        safeJString(env, codecName ? codecName : ""),
         session->outputSampleRate,
         bitsPerSample,
         session->outputChannels,

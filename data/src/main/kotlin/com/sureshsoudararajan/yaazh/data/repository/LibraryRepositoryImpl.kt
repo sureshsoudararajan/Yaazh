@@ -13,6 +13,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.sureshsoudararajan.yaazh.core.audio.PlaybackController
 import com.sureshsoudararajan.yaazh.core.common.AppResult
 import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
+import com.sureshsoudararajan.yaazh.core.common.DistributionCapabilities
 import com.sureshsoudararajan.yaazh.core.common.PathValidator
 import com.sureshsoudararajan.yaazh.core.database.dao.PlaybackHistoryDao
 import com.sureshsoudararajan.yaazh.core.database.dao.SongDao
@@ -34,8 +35,11 @@ import com.sureshsoudararajan.yaazh.data.scanner.MusicLibraryScanner
 import com.sureshsoudararajan.yaazh.domain.repository.DeleteSongsResult
 import com.sureshsoudararajan.yaazh.domain.repository.LibraryRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,44 +66,101 @@ class LibraryRepositoryImpl @Inject constructor(
     private val preferencesDataSource: YaazhPreferencesDataSource,
     private val dispatchers: DispatcherProvider,
     private val playbackController: PlaybackController,
+    private val distributionCapabilities: DistributionCapabilities,
 ) : LibraryRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val _scanProgress = MutableStateFlow(ScanProgress())
-    private val historyMutex = Mutex()
     private val restoreMutex = Mutex()
     private val pendingAutoPlayOverride = AtomicBoolean(false)
-    private var lastHistorySongId: Long = 0L
-    private var lastHistoryRowId: Long = 0L
+    private val scanningFlag = AtomicBoolean(false)
+    private sealed interface PlaybackSessionEvent {
+        data class Save(val songId: Long, val posMs: Long, val queueIds: List<Long>?) : PlaybackSessionEvent
+        data object Clear : PlaybackSessionEvent
+    }
+
+    private val historyEvents = Channel<PlaybackHistoryEvent>(Channel.UNLIMITED)
+    private val sessionEvents = Channel<PlaybackSessionEvent>(Channel.UNLIMITED)
+    private val historyTracker = PlaybackHistorySessionTracker(
+        songExists = { id -> songDao.getById(id) != null },
+        incrementPlayCount = { songId, now -> songStatsDao.incrementPlayCount(songId, now) },
+        insertHistory = { songId, playedAtMs, listenedMs ->
+            playbackHistoryDao.insert(
+                PlaybackHistoryEntity(
+                    songId = songId,
+                    playedAtMs = playedAtMs,
+                    durationListenedMs = listenedMs,
+                ),
+            )
+        },
+        addRowListeningTime = { rowId, deltaMs ->
+            playbackHistoryDao.addListeningTime(rowId, deltaMs)
+        },
+    )
 
     init {
+        scope.launch {
+            for (event in historyEvents) {
+                try {
+                    when (event) {
+                        is PlaybackHistoryEvent.Record ->
+                            historyTracker.recordPlayback(event.songId, event.listenedMs, event.timestampMs)
+                        is PlaybackHistoryEvent.AddTime ->
+                            historyTracker.addListeningTime(event.songId, event.deltaMs, event.timestampMs)
+                    }
+                } finally {
+                    when (event) {
+                        is PlaybackHistoryEvent.Record -> event.ack?.complete(Unit)
+                        is PlaybackHistoryEvent.AddTime -> event.ack?.complete(Unit)
+                    }
+                }
+            }
+        }
+        scope.launch {
+            for (event in sessionEvents) {
+                when (event) {
+                    is PlaybackSessionEvent.Save ->
+                        preferencesDataSource.saveLastPlaybackPosition(event.songId, event.posMs, event.queueIds)
+                    PlaybackSessionEvent.Clear ->
+                        preferencesDataSource.clearLastPlaybackPosition()
+                }
+            }
+        }
         playbackController.setPlaybackCallbacks(
             onRecorded = { song, listenedMs ->
                 if (song.id > 0L) {
-                    scope.launch { recordPlayback(song.id, listenedMs) }
+                    historyEvents.trySend(
+                        PlaybackHistoryEvent.Record(
+                            songId = song.id,
+                            listenedMs = listenedMs,
+                            timestampMs = System.currentTimeMillis(),
+                        ),
+                    )
                 }
             },
             onPositionSave = { songId, posMs, queueIds ->
                 if (songId > 0L) {
-                    scope.launch {
-                        preferencesDataSource.saveLastPlaybackPosition(songId, posMs, queueIds)
-                    }
+                    sessionEvents.trySend(PlaybackSessionEvent.Save(songId, posMs, queueIds))
                 }
+            },
+            onSessionCleared = {
+                sessionEvents.trySend(PlaybackSessionEvent.Clear)
             },
             onListeningTime = { songId, deltaMs ->
                 if (songId > 0L && deltaMs > 0L) {
-                    scope.launch { addListeningTime(songId, deltaMs) }
+                    historyEvents.trySend(
+                        PlaybackHistoryEvent.AddTime(
+                            songId = songId,
+                            deltaMs = deltaMs,
+                            timestampMs = System.currentTimeMillis(),
+                        ),
+                    )
                 }
             },
         )
     }
 
     override fun observeSongs(sortOrder: SortOrder): Flow<List<Song>> {
-        if (sortOrder == SortOrder.PLAY_COUNT_DESC) {
-            return songDao.observeAllByPlayCountDesc()
-                .map { list -> list.map { it.toDomain() } }
-                .flowOn(dispatchers.default)
-        }
         val source = when (sortOrder) {
             SortOrder.TITLE_ASC -> songDao.observeAllByTitleAsc()
             SortOrder.TITLE_DESC -> songDao.observeAllByTitleDesc()
@@ -107,9 +168,9 @@ class LibraryRepositoryImpl @Inject constructor(
             SortOrder.ALBUM_ASC -> songDao.observeAllByAlbumAsc()
             SortOrder.DURATION_DESC -> songDao.observeAllByDurationDesc()
             SortOrder.DATE_ADDED_DESC -> songDao.observeAllByDateAddedDesc()
+            SortOrder.PLAY_COUNT_DESC -> songDao.observeAllByPlayCountDesc()
             SortOrder.YEAR_DESC -> songDao.observeAllByYearDesc()
             SortOrder.SIZE_DESC -> songDao.observeAllBySizeDesc()
-            SortOrder.PLAY_COUNT_DESC -> error("Handled above")
         }
         return source.map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
     }
@@ -124,9 +185,9 @@ class LibraryRepositoryImpl @Inject constructor(
         songDao.observeGenres().map { list -> list.map { it.toDomain() } }.flowOn(dispatchers.default)
 
     override fun observeFolders(): Flow<List<FolderItem>> =
-        songDao.observeAllByTitleAsc().map { entities ->
-            entities.groupBy { entity ->
-                extractFolderKey(entity)
+        songDao.observeAllByTitleAsc().map { rows ->
+            rows.groupBy { row ->
+                extractFolderKey(row.song)
             }.map { (folderPath, items) ->
                 val isSaf = !folderPath.startsWith("/")
                 val displayName = if (isSaf) {
@@ -138,7 +199,7 @@ class LibraryRepositoryImpl @Inject constructor(
                     path = folderPath,
                     displayName = displayName,
                     songCount = items.size,
-                    totalSizeBytes = items.sumOf { it.fileSizeBytes },
+                    totalSizeBytes = items.sumOf { it.song.fileSizeBytes },
                     isSafUri = isSaf,
                 )
             }.sortedBy { it.displayName.lowercase() }
@@ -183,8 +244,8 @@ class LibraryRepositoryImpl @Inject constructor(
                 .flowOn(dispatchers.default)
         } else {
             songDao.observeAllByTitleAsc()
-                .map { entities ->
-                    entities.filter { !it.filePath.startsWith("/") && extractFolderKey(it) == folderPath }
+                .map { rows ->
+                    rows.filter { !it.song.filePath.startsWith("/") && extractFolderKey(it.song) == folderPath }
                         .map { it.toDomain() }
                 }
                 .flowOn(dispatchers.default)
@@ -296,100 +357,98 @@ class LibraryRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun scanLibrary(forceRebuild: Boolean) = withContext(dispatchers.io) {
-        if (_scanProgress.value.isScanning) return@withContext
-        _scanProgress.value = ScanProgress(isScanning = true)
-
-        runCatching {
-            val excluded = preferencesDataSource.excludedFolders.first()
-            val safUris = preferencesDataSource.safTreeUris.first()
-            // Always snapshot existing rows so even forceRebuild updates in-place instead of
-            // clearing the table and cascading-deleting playlists, lyrics, stats, and history.
-            val existingByUri = songDao.getAllSnapshot().associateBy { it.contentUri }
-
-            val mediaCandidates = scanner.queryMediaStoreCandidates(excluded)
-            val safCandidates = scanner.querySafCandidates(safUris, excluded)
-            val combined = (mediaCandidates + safCandidates).distinctBy { it.contentUri }
-
-            val total = combined.size
-            val pendingInserts = mutableListOf<SongEntity>()
-            val pendingUpdates = mutableListOf<SongEntity>()
-
-            combined.forEachIndexed { idx, candidate ->
-                val existing = existingByUri[candidate.contentUri]
-                val unchanged = existing != null &&
-                    !forceRebuild &&
-                    existing.dateModifiedSec == candidate.dateModifiedSec &&
-                    existing.fileSizeBytes == candidate.fileSizeBytes
-
-                if (!unchanged) {
-                    val enriched = scanner.enrichCandidate(candidate, existing)
-                    if (existing != null) {
-                        pendingUpdates += enriched
-                    } else {
-                        pendingInserts += enriched
-                    }
-                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
-                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                        pendingInserts.clear()
-                        pendingUpdates.clear()
-                    }
-                } else if (existing != null &&
-                    existing.artworkUri?.startsWith("content://media/external/audio/albumart/") == true &&
-                    existing.artworkUri != candidate.artworkUri
-                ) {
-                    // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
-                    pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
-                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
-                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                        pendingInserts.clear()
-                        pendingUpdates.clear()
-                    }
-                }
-
-                if (idx % 10 == 0 || idx == total - 1) {
-                    _scanProgress.value = _scanProgress.value.copy(
-                        scannedCount = idx + 1,
-                        totalCount = total,
-                        currentFile = candidate.displayName,
+    override suspend fun scanLibrary(forceRebuild: Boolean) {
+        withContext(dispatchers.io) {
+            executeSingleFlightScan(
+                lock = scanningFlag,
+                onStart = { _scanProgress.value = ScanProgress(isScanning = true) },
+                onCancelled = { _scanProgress.value = ScanProgress(isScanning = false) },
+                onError = { err ->
+                    _scanProgress.value = ScanProgress(
+                        isScanning = false,
+                        errorMessage = err.localizedMessage ?: "Library scan failed",
                     )
+                },
+            ) {
+                val excluded = preferencesDataSource.excludedFolders.first()
+                val safUris = preferencesDataSource.safTreeUris.first()
+                // Always snapshot existing rows so even forceRebuild updates in-place instead of
+                // clearing the table and cascading-deleting playlists, lyrics, stats, and history.
+                val existingByUri = songDao.getAllSnapshot().associateBy { it.contentUri }
+
+                val mediaCandidates = scanner.queryMediaStoreCandidates(excluded)
+                val safCandidates = scanner.querySafCandidates(safUris, excluded)
+                val combined = (mediaCandidates + safCandidates).distinctBy { it.contentUri }
+
+                val total = combined.size
+                val pendingInserts = mutableListOf<SongEntity>()
+                val pendingUpdates = mutableListOf<SongEntity>()
+
+                combined.forEachIndexed { idx, candidate ->
+                    val existing = existingByUri[candidate.contentUri]
+                    when {
+                        existing == null ||
+                            forceRebuild ||
+                            existing.dateModifiedSec != candidate.dateModifiedSec ||
+                            existing.fileSizeBytes != candidate.fileSizeBytes -> {
+                            val enriched = scanner.enrichCandidate(candidate, existing)
+                            if (existing != null) {
+                                pendingUpdates += enriched
+                            } else {
+                                pendingInserts += enriched
+                            }
+                        }
+                        existing.artworkUri?.startsWith("content://media/external/audio/albumart/") == true &&
+                            existing.artworkUri != candidate.artworkUri -> {
+                            // Clear stale MediaStore albumart URIs from prior scans once verified missing/invalid.
+                            pendingUpdates += existing.copy(artworkUri = candidate.artworkUri)
+                        }
+                    }
+                    if (pendingInserts.size + pendingUpdates.size >= SCAN_BATCH_SIZE) {
+                        songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                        pendingInserts.clear()
+                        pendingUpdates.clear()
+                    }
+
+                    if (idx % 10 == 0 || idx == total - 1) {
+                        _scanProgress.value = _scanProgress.value.copy(
+                            scannedCount = idx + 1,
+                            totalCount = total,
+                            currentFile = candidate.displayName,
+                        )
+                    }
                 }
-            }
 
-            if (pendingInserts.isNotEmpty() || pendingUpdates.isNotEmpty()) {
-                songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
-                pendingInserts.clear()
-                pendingUpdates.clear()
-            }
+                if (pendingInserts.isNotEmpty() || pendingUpdates.isNotEmpty()) {
+                    songDao.applyScanBatch(pendingInserts.toList(), pendingUpdates.toList())
+                    pendingInserts.clear()
+                    pendingUpdates.clear()
+                }
 
-            val removed = if (combined.isEmpty()) {
-                // Guard against wiping the library when MediaStore/SAF returns empty
-                // (e.g., revoked audio permission or temporarily unmounted storage).
-                0
-            } else {
-                val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
-                val missingIds = existingByUri.values
-                    .filter { it.contentUri !in validSet }
-                    .map { it.id }
-                if (missingIds.isNotEmpty()) {
-                    missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
-                } else {
+                val removed = if (combined.isEmpty()) {
+                    // Guard against wiping the library when MediaStore/SAF returns empty
+                    // (e.g., revoked audio permission or temporarily unmounted storage).
                     0
+                } else {
+                    val validSet = combined.mapTo(HashSet(combined.size)) { it.contentUri }
+                    val missingIds = existingByUri.values
+                        .filter { it.contentUri !in validSet }
+                        .map { it.id }
+                    if (missingIds.isNotEmpty()) {
+                        missingIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+                    } else {
+                        0
+                    }
                 }
+                val duplicates = findDuplicates().size
+                _scanProgress.value = ScanProgress(
+                    isScanning = false,
+                    scannedCount = total,
+                    totalCount = total,
+                    duplicatesFound = duplicates,
+                    missingRemoved = removed,
+                )
             }
-            val duplicates = findDuplicates().size
-            _scanProgress.value = ScanProgress(
-                isScanning = false,
-                scannedCount = total,
-                totalCount = total,
-                duplicatesFound = duplicates,
-                missingRemoved = removed,
-            )
-        }.onFailure { err ->
-            _scanProgress.value = ScanProgress(
-                isScanning = false,
-                errorMessage = err.localizedMessage ?: "Library scan failed",
-            )
         }
     }
 
@@ -413,39 +472,17 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun recordPlayback(songId: Long, listenedMs: Long) = withContext(dispatchers.io) {
-        if (songId <= 0L || songDao.getById(songId) == null) return@withContext
-        val now = System.currentTimeMillis()
-        songStatsDao.incrementPlayCount(songId, now)
-        historyMutex.withLock {
-            val rowId = playbackHistoryDao.insert(
-                PlaybackHistoryEntity(
-                    songId = songId,
-                    playedAtMs = now,
-                    durationListenedMs = listenedMs.coerceAtLeast(0L),
-                ),
-            )
-            lastHistorySongId = songId
-            lastHistoryRowId = rowId
-        }
+        if (songId <= 0L) return@withContext
+        val ack = CompletableDeferred<Unit>()
+        historyEvents.send(PlaybackHistoryEvent.Record(songId, listenedMs, System.currentTimeMillis(), ack))
+        ack.await()
     }
 
     override suspend fun addListeningTime(songId: Long, deltaMs: Long) = withContext(dispatchers.io) {
-        if (songId <= 0L || deltaMs <= 0L || songDao.getById(songId) == null) return@withContext
-        historyMutex.withLock {
-            if (lastHistoryRowId > 0L && lastHistorySongId == songId) {
-                playbackHistoryDao.addListeningTime(lastHistoryRowId, deltaMs)
-            } else {
-                val rowId = playbackHistoryDao.insert(
-                    PlaybackHistoryEntity(
-                        songId = songId,
-                        playedAtMs = System.currentTimeMillis(),
-                        durationListenedMs = deltaMs,
-                    ),
-                )
-                lastHistorySongId = songId
-                lastHistoryRowId = rowId
-            }
-        }
+        if (songId <= 0L || deltaMs <= 0L) return@withContext
+        val ack = CompletableDeferred<Unit>()
+        historyEvents.send(PlaybackHistoryEvent.AddTime(songId, deltaMs, System.currentTimeMillis(), ack))
+        ack.await()
     }
 
     override suspend fun renameSongFile(songId: Long, newFileName: String): AppResult<Song> =
@@ -459,75 +496,112 @@ class LibraryRepositoryImpl @Inject constructor(
                 val doc = DocumentFile.fromSingleUri(context, uri)
                 val oldName = doc?.name ?: ""
                 val ext = PathValidator.extractExtension(oldName)
-                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
-                    "$sanitized.$ext"
-                } else {
-                    sanitized
-                }
-                if (doc != null && doc.renameTo(targetName)) {
-                    val updated = entity.copy(
-                        title = targetName.substringBeforeLast('.'),
-                        contentUri = doc.uri.toString(),
-                        filePath = doc.uri.toString(),
-                    )
-                    songDao.update(updated)
-                    val domainSong = updated.toDomain()
-                    playbackController.updateSongInQueue(domainSong)
-                    return@withContext AppResult.Success(domainSong)
+                val targetName = buildRenamedTargetName(sanitized, ext)
+                val suspension = playbackController.suspendIfPlayingSong(entity.id)
+                var renamedSong: Song? = null
+                try {
+                    if (doc != null && doc.renameTo(targetName)) {
+                        val updated = entity.copy(
+                            title = deriveTitleFromRename(targetName, ext),
+                            contentUri = doc.uri.toString(),
+                            filePath = doc.uri.toString(),
+                        )
+                        songDao.update(updated)
+                        val domainSong = updated.toDomain()
+                        renamedSong = domainSong
+                        playbackController.resumeAfterFileMutation(domainSong, suspension)
+                        return@withContext AppResult.Success(domainSong)
+                    }
+                } finally {
+                    if (renamedSong == null && suspension != null) {
+                        playbackController.resumeAfterFileMutation(entity.toDomain(), suspension)
+                    }
                 }
             }
 
             if (entity.filePath.startsWith("/") && PathValidator.isSafeLocalFile(entity.filePath)) {
                 val oldFile = File(entity.filePath)
                 val ext = PathValidator.extractExtension(oldFile.name)
-                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
-                    "$sanitized.$ext"
-                } else {
-                    sanitized
-                }
+                val targetName = buildRenamedTargetName(sanitized, ext)
                 val newFile = File(oldFile.parentFile, targetName)
-                if (oldFile.exists() && oldFile.renameTo(newFile)) {
-                    runCatching {
-                        val values = ContentValues().apply {
-                            put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                if (oldFile.exists()) {
+                    val suspension = playbackController.suspendIfPlayingSong(entity.id)
+                    var renamedSong: Song? = null
+                    try {
+                        if (oldFile.renameTo(newFile)) {
+                            runCatching {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                                }
+                                context.contentResolver.update(uri, values, null, null)
+                            }
+                            MediaScannerConnection.scanFile(
+                                context,
+                                arrayOf(oldFile.absolutePath, newFile.absolutePath),
+                                null,
+                                null,
+                            )
+                            val updated = entity.copy(
+                                filePath = newFile.absolutePath,
+                                title = deriveTitleFromRename(targetName, ext),
+                            )
+                            songDao.update(updated)
+                            val domainSong = updated.toDomain()
+                            renamedSong = domainSong
+                            playbackController.resumeAfterFileMutation(domainSong, suspension)
+                            return@withContext AppResult.Success(domainSong)
                         }
-                        context.contentResolver.update(uri, values, null, null)
+                    } finally {
+                        if (renamedSong == null && suspension != null) {
+                            playbackController.resumeAfterFileMutation(entity.toDomain(), suspension)
+                        }
                     }
-                    MediaScannerConnection.scanFile(context, arrayOf(newFile.absolutePath), null, null)
-                    val updated = entity.copy(
-                        filePath = newFile.absolutePath,
-                        title = targetName.substringBeforeLast('.'),
-                    )
-                    songDao.update(updated)
-                    val domainSong = updated.toDomain()
-                    playbackController.updateSongInQueue(domainSong)
-                    return@withContext AppResult.Success(domainSong)
                 }
             }
 
             // Fallback: MediaStore DISPLAY_NAME update on Android 10+ when app owns or has access
-            val mediastoreRenamed = runCatching {
-                val ext = PathValidator.extractExtension(entity.filePath.ifBlank { entity.title })
-                val targetName = if (ext.isNotBlank() && !sanitized.endsWith(".$ext", ignoreCase = true)) {
-                    "$sanitized.$ext"
-                } else {
-                    sanitized
-                }
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
-                }
-                context.contentResolver.update(uri, values, null, null) > 0
-            }.getOrDefault(false)
+            val fallbackExt = PathValidator.extractExtension(entity.filePath.ifBlank { entity.title })
+            val fallbackTargetName = buildRenamedTargetName(sanitized, fallbackExt)
+            val suspension = playbackController.suspendIfPlayingSong(entity.id)
+            var fallbackRenamedSong: Song? = null
+            try {
+                val mediastoreRenamed = runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fallbackTargetName)
+                    }
+                    context.contentResolver.update(uri, values, null, null) > 0
+                }.getOrDefault(false)
 
-            if (mediastoreRenamed) {
-                val updated = entity.copy(title = sanitized.substringBeforeLast('.'))
-                songDao.upsert(updated)
-                val domainSong = updated.toDomain()
-                playbackController.updateSongInQueue(domainSong)
-                return@withContext AppResult.Success(domainSong)
+                if (mediastoreRenamed) {
+                    val updatedFilePath = if (entity.filePath.startsWith("/")) {
+                        val parent = File(entity.filePath).parentFile
+                        if (parent != null) File(parent, fallbackTargetName).absolutePath else entity.filePath
+                    } else {
+                        entity.filePath
+                    }
+                    val updated = entity.copy(
+                        filePath = updatedFilePath,
+                        title = deriveTitleFromRename(fallbackTargetName, fallbackExt),
+                    )
+                    songDao.upsert(updated)
+                    val domainSong = updated.toDomain()
+                    fallbackRenamedSong = domainSong
+                    playbackController.resumeAfterFileMutation(domainSong, suspension)
+                    return@withContext AppResult.Success(domainSong)
+                }
+            } finally {
+                if (fallbackRenamedSong == null && suspension != null) {
+                    playbackController.resumeAfterFileMutation(entity.toDomain(), suspension)
+                }
             }
 
-            AppResult.Error("Allow All Files Access or SAF folder write permission to rename this file.")
+            AppResult.Error(
+                if (distributionCapabilities.supportsAllFilesAccess) {
+                    "Allow All Files Access or SAF folder write permission to rename this file."
+                } else {
+                    "Grant SAF folder write permission in Library to rename this file."
+                },
+            )
         }
 
     override suspend fun deleteSongs(songIds: List<Long>): DeleteSongsResult = withContext(dispatchers.io) {
@@ -537,9 +611,17 @@ class LibraryRepositoryImpl @Inject constructor(
         val pendingMediaStoreUris = mutableListOf<Uri>()
         val pendingMediaStoreIds = mutableListOf<Long>()
         var api29Sender: android.content.IntentSender? = null
-        val hasAllFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+        var api29SongId: Long? = null
+        val deferredApi29Ids = mutableListOf<Long>()
+        val hasAllFilesAccess = distributionCapabilities.supportsAllFilesAccess &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            Environment.isExternalStorageManager()
 
         for (id in songIds) {
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && api29Sender != null) {
+                deferredApi29Ids += id
+                continue
+            }
             val entity = songDao.getById(id) ?: continue
             val uri = entity.contentUri.toUri()
             val isSafDoc = uri.authority == "com.android.externalstorage.documents"
@@ -567,6 +649,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 } catch (sec: SecurityException) {
                     if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
                         api29Sender = sec.userAction.actionIntent.intentSender
+                        api29SongId = id
                     }
                 } catch (_: Throwable) {
                 }
@@ -585,25 +668,25 @@ class LibraryRepositoryImpl @Inject constructor(
             successfullyRemovedIds.chunked(500).forEach { chunk ->
                 songDao.deleteByIds(chunk)
             }
+            playbackController.removeSongIdsFromQueue(successfullyRemovedIds.toSet())
         }
 
-        if (pendingMediaStoreUris.isNotEmpty()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val sender = runCatching {
-                    MediaStore.createDeleteRequest(context.contentResolver, pendingMediaStoreUris).intentSender
-                }.getOrNull()
-                if (sender != null) {
-                    return@withContext DeleteSongsResult.RequiresConfirmation(
-                        intentSender = sender,
-                        pendingSongIds = pendingMediaStoreIds,
-                    )
-                }
-            } else if (api29Sender != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && pendingMediaStoreUris.isNotEmpty()) {
+            val sender = runCatching {
+                MediaStore.createDeleteRequest(context.contentResolver, pendingMediaStoreUris).intentSender
+            }.getOrNull()
+            if (sender != null) {
                 return@withContext DeleteSongsResult.RequiresConfirmation(
-                    intentSender = api29Sender!!,
+                    intentSender = sender,
                     pendingSongIds = pendingMediaStoreIds,
                 )
             }
+        } else if (api29Sender != null && api29SongId != null) {
+            return@withContext DeleteSongsResult.RequiresConfirmation(
+                intentSender = api29Sender!!,
+                pendingSongIds = listOf(api29SongId!!),
+                deferredSongIds = deferredApi29Ids,
+            )
         }
 
         if (deletedCount == 0) {
@@ -617,7 +700,23 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun confirmSongsDeleted(songIds: List<Long>): Int = withContext(dispatchers.io) {
         if (songIds.isEmpty()) return@withContext 0
-        songIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+        val confirmedIds = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            // Android 10 RecoverableSecurityException grants consent for the URI; the app must execute delete().
+            songIds.filter { id ->
+                val entity = songDao.getById(id) ?: return@filter false
+                runCatching {
+                    context.contentResolver.delete(entity.contentUri.toUri(), null, null) > 0
+                }.getOrDefault(false) || (
+                    entity.filePath.startsWith("/") && !File(entity.filePath).exists()
+                )
+            }
+        } else {
+            songIds
+        }
+        if (confirmedIds.isEmpty()) return@withContext 0
+        val removed = confirmedIds.chunked(500).sumOf { songDao.deleteByIds(it) }
+        playbackController.removeSongIdsFromQueue(confirmedIds.toSet())
+        removed
     }
 
     override suspend fun findDuplicates(): List<List<Song>> = withContext(dispatchers.io) {
@@ -628,9 +727,90 @@ class LibraryRepositoryImpl @Inject constructor(
             .map { group -> group.map { it.toDomain() } }
     }
 
+    private sealed interface PlaybackHistoryEvent {
+        data class Record(
+            val songId: Long,
+            val listenedMs: Long,
+            val timestampMs: Long,
+            val ack: CompletableDeferred<Unit>? = null,
+        ) : PlaybackHistoryEvent
+
+        data class AddTime(
+            val songId: Long,
+            val deltaMs: Long,
+            val timestampMs: Long,
+            val ack: CompletableDeferred<Unit>? = null,
+        ) : PlaybackHistoryEvent
+    }
+
     private companion object {
         const val SCAN_BATCH_SIZE = 250
     }
+}
+
+internal class PlaybackHistorySessionTracker(
+    private val songExists: suspend (Long) -> Boolean,
+    private val incrementPlayCount: suspend (Long, Long) -> Unit,
+    private val insertHistory: suspend (songId: Long, playedAtMs: Long, listenedMs: Long) -> Long,
+    private val addRowListeningTime: suspend (rowId: Long, deltaMs: Long) -> Unit,
+) {
+    private var lastHistorySongId: Long = 0L
+    private var lastHistoryRowId: Long = 0L
+
+    suspend fun recordPlayback(songId: Long, listenedMs: Long, timestampMs: Long) {
+        if (songId <= 0L || !songExists(songId)) return
+        incrementPlayCount(songId, timestampMs)
+        val rowId = insertHistory(songId, timestampMs, listenedMs.coerceAtLeast(0L))
+        lastHistorySongId = songId
+        lastHistoryRowId = rowId
+    }
+
+    suspend fun addListeningTime(songId: Long, deltaMs: Long, timestampMs: Long) {
+        if (songId <= 0L || deltaMs <= 0L || !songExists(songId)) return
+        if (lastHistoryRowId > 0L && lastHistorySongId == songId) {
+            addRowListeningTime(lastHistoryRowId, deltaMs)
+        } else {
+            val rowId = insertHistory(songId, timestampMs, deltaMs)
+            lastHistorySongId = songId
+            lastHistoryRowId = rowId
+        }
+    }
+}
+
+internal fun buildRenamedTargetName(sanitizedName: String, originalExtension: String): String =
+    if (originalExtension.isNotBlank() && !sanitizedName.endsWith(".$originalExtension", ignoreCase = true)) {
+        "$sanitizedName.$originalExtension"
+    } else {
+        sanitizedName
+    }
+
+internal fun deriveTitleFromRename(targetName: String, originalExtension: String): String =
+    if (originalExtension.isNotBlank() && targetName.endsWith(".$originalExtension", ignoreCase = true)) {
+        targetName.dropLast(originalExtension.length + 1)
+    } else {
+        targetName
+    }
+
+internal suspend inline fun executeSingleFlightScan(
+    lock: AtomicBoolean,
+    onStart: () -> Unit,
+    onCancelled: () -> Unit,
+    onError: (Throwable) -> Unit,
+    block: () -> Unit,
+): Boolean {
+    if (!lock.compareAndSet(false, true)) return false
+    try {
+        onStart()
+        block()
+    } catch (ce: CancellationException) {
+        onCancelled()
+        throw ce
+    } catch (t: Throwable) {
+        onError(t)
+    } finally {
+        lock.set(false)
+    }
+    return true
 }
 
 internal fun reconstructRestoredQueue(

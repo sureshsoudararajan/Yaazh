@@ -2,10 +2,11 @@ package com.sureshsoudararajan.yaazh.feature.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -127,9 +129,10 @@ fun AppearanceRoute(
                     onToggleExpanded = { themeModeExpanded = !themeModeExpanded },
                 ) {
                     YaazhSettingsOptionGroup(title = "Brightness & Contrast") {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             ThemeMode.entries.forEach { mode ->
                                 FilterChip(
@@ -160,10 +163,10 @@ fun AppearanceRoute(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 row.forEach { preset ->
-                                    val selected = appearance.themePreset == preset && !dynamicColorActive
+                                    val isPresetSelected = appearance.themePreset == preset && !dynamicColorActive
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) {
+                                        color = if (isPresetSelected) {
                                             MaterialTheme.colorScheme.primaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.surfaceContainerHigh
@@ -171,6 +174,7 @@ fun AppearanceRoute(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(12.dp))
+                                            .semantics { selected = isPresetSelected }
                                             .clickable { viewModel.setThemePreset(preset) },
                                     ) {
                                         Row(
@@ -184,7 +188,7 @@ fun AppearanceRoute(
                                                     .clip(CircleShape)
                                                     .background(Color(preset.primaryArgb)),
                                             ) {
-                                                if (selected) {
+                                                if (isPresetSelected) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Check,
                                                         contentDescription = null,
@@ -248,7 +252,11 @@ fun AppearanceRoute(
                 ) {
                     YaazhSettingsOptionGroup(title = "Player Screen") {
                         Text("Now Playing Layout", style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             NowPlayingLayout.entries.forEach { layout ->
                                 FilterChip(
                                     selected = appearance.nowPlayingLayout == layout,
@@ -259,7 +267,11 @@ fun AppearanceRoute(
                         }
                         YaazhDivider()
                         Text("Album Artwork Shape", style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             ArtworkShape.entries.forEach { shape ->
                                 FilterChip(
                                     selected = appearance.artworkShape == shape,
@@ -280,7 +292,11 @@ fun AppearanceRoute(
                         )
                         YaazhDivider()
                         Text("List Density", style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             ListDensity.entries.forEach { density ->
                                 FilterChip(
                                     selected = appearance.listDensity == density,
@@ -362,9 +378,10 @@ fun AppearanceRoute(
                 ) {
                     YaazhSettingsOptionGroup(title = "Style & Controls", contentSpacing = 8.dp) {
                         Text("Widget Theme Style", style = MaterialTheme.typography.bodyMedium)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             WidgetThemeStyle.entries.forEach { wStyle ->
                                 FilterChip(

@@ -114,11 +114,35 @@ data class PlaybackPreferences(
     val headsetBehavior: HeadsetBehavior = HeadsetBehavior.PAUSE_ON_UNPLUG,
     val shakeToSkipEnabled: Boolean = false,
     val lyricFontSizeSp: Int = 18,
-    val fetchLyricsOnline: Boolean = true,
+    val fetchLyricsOnline: Boolean = false,
+    val lrclibBaseUrl: String = DEFAULT_LRCLIB_BASE_URL,
     val preferSyncedLyrics: Boolean = true,
     val autoScanOnStartup: Boolean = true,
     val largeFileThresholdMb: Int = 25,
 )
+
+const val DEFAULT_LRCLIB_BASE_URL = "https://lrclib.net"
+
+/**
+ * Validates and normalizes an HTTP(S) base URL for an LRCLIB-compatible server,
+ * returning null when blank or malformed.
+ */
+fun parseNormalizedHttpBaseUrlOrNull(raw: String?): String? {
+    val trimmed = raw?.trim()?.trimEnd('/').orEmpty()
+    if (trimmed.isEmpty()) return null
+    val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase() ?: return null
+    if (scheme != "https" && scheme != "http") return null
+    if (uri.rawUserInfo != null) return null
+    val host = uri.host?.trim().orEmpty()
+    if (host.isEmpty() || host.any { it.isWhitespace() }) return null
+    val portSuffix = if (uri.port != -1) ":${uri.port}" else ""
+    val path = uri.rawPath?.trimEnd('/').orEmpty()
+    return "$scheme://$host$portSuffix$path"
+}
+
+fun normalizeLrclibBaseUrl(raw: String?): String =
+    parseNormalizedHttpBaseUrlOrNull(raw) ?: DEFAULT_LRCLIB_BASE_URL
 
 @Serializable
 data class PlaybackStats(

@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -101,6 +102,11 @@ class PlaybackController @Inject constructor(
 
     private var player: ExoPlayer? = null
     @Volatile
+    private var playerInstanceGeneration: Long = 0L
+    private var pendingResumePositionMs: Long = 0L
+    private var pendingResumeRepeatMode: Int = Player.REPEAT_MODE_OFF
+    private var pendingResumeShuffleEnabled: Boolean = false
+    @Volatile
     private var serviceStarted = false
     private val _serviceActive = MutableStateFlow(false)
     val serviceActiveFlow: StateFlow<Boolean> = _serviceActive.asStateFlow()
@@ -109,6 +115,7 @@ class PlaybackController @Inject constructor(
     private var restoringSession = false
     private var queueSongs: MutableList<Song> = mutableListOf()
     private var unshuffledQueue: MutableList<Song>? = null
+    private var queueGeneration: Long = 0L
     private var logicalShuffleEnabled = false
     private var windowStartIndex = 0
     private var windowEndExclusive = 0
@@ -121,6 +128,7 @@ class PlaybackController @Inject constructor(
 
     private var onPlaybackRecorded: ((Song, Long) -> Unit)? = null
     private var onPositionSaved: ((Long, Long, List<Long>?) -> Unit)? = null
+    private var onSessionCleared: (() -> Unit)? = null
     private var onListeningTimeAdded: ((Long, Long) -> Unit)? = null
     private var listeningStartElapsedMs: Long = 0L
     private var activeListeningSongId: Long = 0L
@@ -129,14 +137,17 @@ class PlaybackController @Inject constructor(
         onRecorded: (Song, Long) -> Unit,
         onPositionSave: (Long, Long, List<Long>?) -> Unit,
         onListeningTime: ((Long, Long) -> Unit)? = null,
+        onSessionCleared: (() -> Unit)? = null,
     ) {
         onPlaybackRecorded = onRecorded
         onPositionSaved = onPositionSave
         onListeningTimeAdded = onListeningTime
+        this.onSessionCleared = onSessionCleared
     }
 
+    @JvmOverloads
     @Synchronized
-    fun getOrCreatePlayer(): ExoPlayer {
+    fun getOrCreatePlayer(rehydratePendingQueue: Boolean = true): ExoPlayer {
         player?.let { return it }
 
         val renderersFactory = YaazhRenderersFactory(context, yaazhAudioProcessor)
@@ -184,14 +195,40 @@ class PlaybackController @Inject constructor(
 
         exo.addListener(playerListener)
         player = exo
+        val gen = ++playerInstanceGeneration
         updateHeadsetDeviceCallback(prefs.headsetBehavior)
-        attachAudioEffectsAsync(exo.audioSessionId)
+        attachAudioEffectsAsync(exo.audioSessionId, gen)
+        if (rehydratePendingQueue && queueSongs.isNotEmpty()) {
+            rehydratePendingQueueIntoPlayer(exo)
+        }
         return exo
     }
 
-    private fun attachAudioEffectsAsync(sessionId: Int) {
+    private fun rehydratePendingQueueIntoPlayer(exo: ExoPlayer) {
+        val restoreIdx = lastLogicalIndex.takeIf { it in queueSongs.indices } ?: 0
+        val start = (restoreIdx - WINDOW_RADIUS).coerceAtLeast(0)
+        val end = (restoreIdx + WINDOW_RADIUS + 1).coerceAtMost(queueSongs.size)
+        val items = queueSongs.subList(start, end).map { it.toMediaItem() }
+        val resumePos = pendingResumePositionMs.coerceAtLeast(0L)
+        pendingResumePositionMs = 0L
+        windowStartIndex = start
+        windowEndExclusive = end
+        lastLogicalIndex = restoreIdx
+        restoringSession = true
+        try {
+            exo.repeatMode = pendingResumeRepeatMode
+            exo.shuffleModeEnabled = !isWindowedQueue() && pendingResumeShuffleEnabled
+            exo.setMediaItems(items, restoreIdx - start, resumePos)
+            exo.prepare()
+        } finally {
+            restoringSession = false
+        }
+    }
+
+    private fun attachAudioEffectsAsync(sessionId: Int, generation: Long = playerInstanceGeneration) {
         if (sessionId <= 0) return
         backgroundScope.launch {
+            if (generation != playerInstanceGeneration) return@launch
             audioEffectsController.attachToAudioSession(sessionId)
             _diagnostics.value = buildDiagnostics(sessionId)
         }
@@ -304,8 +341,11 @@ class PlaybackController @Inject constructor(
                 snapshot.subList(start, end).map { it.toMediaItem() }
             }
             if (queueSongs.isNotEmpty() || playSongsJob != null) return@launch
-            val p = getOrCreatePlayer()
+            val p = getOrCreatePlayer(rehydratePendingQueue = false)
+            pendingResumePositionMs = 0L
+            pendingResumeShuffleEnabled = false
             queueSongs = snapshot.toMutableList()
+            queueGeneration++
             windowStartIndex = start
             windowEndExclusive = end
             lastLogicalIndex = safeIndex
@@ -330,6 +370,7 @@ class PlaybackController @Inject constructor(
         val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
         val snapshot = songs.toList()
         playSongsJob?.cancel()
+        queueGeneration++
         unshuffledQueue = null
         logicalShuffleEnabled = false
         playSongsJob = scope.launch {
@@ -339,8 +380,11 @@ class PlaybackController @Inject constructor(
                 snapshot.subList(start, end).map { it.toMediaItem() }
             }
             if (!ensureServiceStarted()) return@launch
-            val p = getOrCreatePlayer()
+            val p = getOrCreatePlayer(rehydratePendingQueue = false)
+            pendingResumePositionMs = 0L
+            pendingResumeShuffleEnabled = false
             queueSongs = snapshot.toMutableList()
+            queueGeneration++
             windowStartIndex = start
             windowEndExclusive = end
             lastLogicalIndex = safeIndex
@@ -364,6 +408,7 @@ class PlaybackController @Inject constructor(
             val curLogical = logicalIndex(p).let { if (it >= 0) it else 0 }
             val insertAt = (curLogical + 1).coerceIn(0, queueSongs.size)
             queueSongs.addAll(insertAt, songs)
+            queueGeneration++
             unshuffledQueue?.addAll(songs)
             if (insertAt in windowStartIndex..windowEndExclusive) {
                 val localInsert = (insertAt - windowStartIndex).coerceIn(0, p.mediaItemCount)
@@ -388,6 +433,7 @@ class PlaybackController @Inject constructor(
             }
             val oldSize = queueSongs.size
             queueSongs.addAll(songs)
+            queueGeneration++
             unshuffledQueue?.addAll(songs)
             if (windowEndExclusive == oldSize) {
                 val capacityLeft = (windowStartIndex + MAX_WINDOW_ITEMS - oldSize).coerceAtLeast(0)
@@ -407,6 +453,7 @@ class PlaybackController @Inject constructor(
             val p = player ?: return@launch
             if (index in queueSongs.indices) {
                 val removed = queueSongs.removeAt(index)
+                queueGeneration++
                 unshuffledQueue?.remove(removed)
                 if (index in windowStartIndex until windowEndExclusive) {
                     val localIdx = index - windowStartIndex
@@ -414,18 +461,20 @@ class PlaybackController @Inject constructor(
                         p.removeMediaItem(localIdx)
                     }
                     windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
-                    if (queueSongs.isEmpty()) {
-                        windowStartIndex = 0
-                        windowEndExclusive = 0
-                    } else {
+                    if (queueSongs.isNotEmpty()) {
                         maybeExtendWindow(p)
                     }
                 } else if (index < windowStartIndex) {
                     windowStartIndex = (windowStartIndex - 1).coerceAtLeast(0)
                     windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
                 }
-                syncStateFromPlayer(p)
-                persistSession(p, includeQueue = true)
+                if (queueSongs.isEmpty()) {
+                    resetEmptyQueueState(p)
+                } else {
+                    lastLogicalIndex = logicalIndex(p)
+                    syncStateFromPlayer(p)
+                    persistSession(p, includeQueue = true)
+                }
             }
         }
     }
@@ -437,6 +486,7 @@ class PlaybackController @Inject constructor(
                 val curLogical = logicalIndex(p)
                 val moved = queueSongs.removeAt(fromIndex)
                 queueSongs.add(toIndex, moved)
+                queueGeneration++
                 val newCurLogical = when {
                     curLogical < 0 -> -1
                     fromIndex == curLogical -> toIndex
@@ -458,29 +508,83 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun removeSongIdsFromQueue(songIds: Set<Long>) {
+        if (songIds.isEmpty()) return
+        scope.launch {
+            val p = player
+            var changed = false
+            for (idx in queueSongs.indices.reversed()) {
+                if (queueSongs[idx].id !in songIds) continue
+                val removed = queueSongs.removeAt(idx)
+                unshuffledQueue?.remove(removed)
+                changed = true
+                if (idx in windowStartIndex until windowEndExclusive) {
+                    val localIdx = idx - windowStartIndex
+                    if (p != null && localIdx in 0 until p.mediaItemCount) {
+                        p.removeMediaItem(localIdx)
+                    }
+                    windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
+                } else if (idx < windowStartIndex) {
+                    windowStartIndex = (windowStartIndex - 1).coerceAtLeast(0)
+                    windowEndExclusive = (windowEndExclusive - 1).coerceAtLeast(windowStartIndex)
+                }
+            }
+            if (!changed) return@launch
+            queueGeneration++
+            if (queueSongs.isEmpty()) {
+                resetEmptyQueueState(p)
+            } else if (p != null) {
+                if (p.mediaItemCount == 0) {
+                    reanchorWindowAroundCurrentItem(p, windowStartIndex.coerceIn(0, queueSongs.lastIndex))
+                } else {
+                    maybeExtendWindow(p)
+                }
+                lastLogicalIndex = logicalIndex(p)
+                syncStateFromPlayer(p)
+                persistSession(p, includeQueue = true)
+            } else {
+                _playbackState.update { it.copy(queue = queueSongs.toList()) }
+            }
+        }
+    }
+
     fun clearQueue() {
         scope.launch {
             playSongsJob?.cancel()
-            val p = player ?: return@launch
             queueSongs.clear()
-            unshuffledQueue = null
-            logicalShuffleEnabled = false
-            windowStartIndex = 0
-            windowEndExclusive = 0
-            lastLogicalIndex = -1
-            p.clearMediaItems()
-            p.stop()
-            _playbackState.update {
-                it.copy(
-                    currentSong = null,
-                    queue = emptyList(),
-                    currentIndex = -1,
-                    isPlaying = false,
-                    positionMs = 0L,
-                    durationMs = 0L,
-                )
-            }
+            queueGeneration++
+            resetEmptyQueueState(player)
         }
+    }
+
+    private fun resetEmptyQueueState(p: ExoPlayer?) {
+        applyEmptyQueueTransition(
+            remainingCount = queueSongs.size,
+            resetIndicesAndFlags = { reset ->
+                unshuffledQueue = null
+                logicalShuffleEnabled = reset.logicalShuffleEnabled
+                windowStartIndex = reset.windowStartIndex
+                windowEndExclusive = reset.windowEndExclusive
+                lastLogicalIndex = reset.lastLogicalIndex
+                crossfadeTriggeredForIndex = reset.crossfadeTriggeredForIndex
+            },
+            stopPlayerAndClearItems = {
+                fadeJob?.cancel()
+                yaazhAudioProcessor.fadeMultiplier = 1f
+                p?.playWhenReady = false
+                p?.stop()
+                p?.clearMediaItems()
+                p?.shuffleModeEnabled = false
+            },
+            clearPersistedSession = { onSessionCleared?.invoke() },
+            syncState = {
+                if (p != null) {
+                    syncStateFromPlayer(p, explicitPositionMs = 0L)
+                } else {
+                    _playbackState.update { clearPlaybackStateMetadata(it) }
+                }
+            },
+        )
     }
 
     fun togglePlayPause() {
@@ -519,8 +623,9 @@ class PlaybackController @Inject constructor(
 
     fun seekTo(positionMs: Long) {
         scope.launch {
-            player?.let { p ->
-                val target = positionMs.coerceAtLeast(0L)
+            val target = positionMs.coerceAtLeast(0L)
+            val p = player
+            if (p != null) {
                 crossfadeTriggeredForIndex = -1
                 if (fadeJob?.isActive != true) {
                     yaazhAudioProcessor.fadeMultiplier = 1f
@@ -528,48 +633,83 @@ class PlaybackController @Inject constructor(
                 p.seekTo(target)
                 _playbackState.update { it.copy(positionMs = target) }
                 persistSession(p, includeQueue = false, explicitPosMs = target)
+            } else if (queueSongs.isNotEmpty()) {
+                pendingResumePositionMs = target
+                _playbackState.update { it.copy(positionMs = target) }
+                val idx = lastLogicalIndex.takeIf { it in queueSongs.indices } ?: 0
+                val current = queueSongs.getOrNull(idx)
+                if (current != null && current.id > 0L) {
+                    val posToSave = if (playbackPreferences.rememberLastPosition) target else 0L
+                    onPositionSaved?.invoke(current.id, posToSave, null)
+                }
             }
         }
     }
 
     fun skipToNext() {
         scope.launch {
-            player?.let { p ->
-                val curLogical = logicalIndex(p)
-                val bounds = currentSkipBounds(p)
-                if (!bounds.canSkipNext) return@launch
-                if (curLogical >= 0 && curLogical == queueSongs.lastIndex && p.repeatMode == Player.REPEAT_MODE_ALL) {
-                    jumpToLogicalIndex(p, 0, startPlayback = true)
-                } else if (p.hasNextMediaItem()) {
+            val p = player ?: if (queueSongs.isNotEmpty() && ensureServiceStarted()) {
+                getOrCreatePlayer()
+            } else {
+                return@launch
+            }
+            val curLogical = logicalIndex(p)
+            val bounds = currentSkipBounds(p)
+            if (!bounds.canSkipNext) return@launch
+            when (
+                val step = chooseNextStep(
+                    queueSize = queueSongs.size,
+                    logicalIndex = curLogical,
+                    windowEndExclusive = windowEndExclusive,
+                    repeatMode = toDomainRepeatMode(p.repeatMode),
+                    isWindowed = isWindowedQueue(),
+                    hasNextInTimeline = p.hasNextMediaItem(),
+                )
+            ) {
+                SkipStep.PlayerTimeline -> {
                     p.seekToNextMediaItem()
                     if (!p.isPlaying) fadeInAndPlay(p)
-                } else if (curLogical in 0 until queueSongs.lastIndex) {
-                    jumpToLogicalIndex(p, curLogical + 1, startPlayback = true)
                 }
+                is SkipStep.JumpLogical -> jumpToLogicalIndex(p, step.targetIndex, startPlayback = true)
+                SkipStep.None -> Unit
             }
         }
     }
 
     fun skipToPrevious() {
         scope.launch {
-            player?.let { p ->
-                val curLogical = logicalIndex(p)
-                val bounds = currentSkipBounds(p)
-                if (!bounds.canSkipPrevious) return@launch
-                if (p.currentPosition > 3_000L) {
-                    crossfadeTriggeredForIndex = -1
-                    if (fadeJob?.isActive != true) {
-                        yaazhAudioProcessor.fadeMultiplier = 1f
+            val p = player ?: if (queueSongs.isNotEmpty() && ensureServiceStarted()) {
+                getOrCreatePlayer()
+            } else {
+                return@launch
+            }
+            val curLogical = logicalIndex(p)
+            val bounds = currentSkipBounds(p)
+            if (!bounds.canSkipPrevious) return@launch
+            if (p.currentPosition > 3_000L) {
+                crossfadeTriggeredForIndex = -1
+                if (fadeJob?.isActive != true) {
+                    yaazhAudioProcessor.fadeMultiplier = 1f
+                }
+                p.seekTo(0L)
+                if (!p.isPlaying) fadeInAndPlay(p)
+            } else {
+                when (
+                    val step = choosePreviousStep(
+                        queueSize = queueSongs.size,
+                        logicalIndex = curLogical,
+                        windowStartIndex = windowStartIndex,
+                        repeatMode = toDomainRepeatMode(p.repeatMode),
+                        isWindowed = isWindowedQueue(),
+                        hasPreviousInTimeline = p.hasPreviousMediaItem(),
+                    )
+                ) {
+                    SkipStep.PlayerTimeline -> {
+                        p.seekToPreviousMediaItem()
+                        if (!p.isPlaying) fadeInAndPlay(p)
                     }
-                    p.seekTo(0L)
-                    if (!p.isPlaying) fadeInAndPlay(p)
-                } else if (curLogical == 0 && p.repeatMode == Player.REPEAT_MODE_ALL) {
-                    jumpToLogicalIndex(p, queueSongs.lastIndex, startPlayback = true)
-                } else if (p.hasPreviousMediaItem()) {
-                    p.seekToPreviousMediaItem()
-                    if (!p.isPlaying) fadeInAndPlay(p)
-                } else if (curLogical > 0) {
-                    jumpToLogicalIndex(p, curLogical - 1, startPlayback = true)
+                    is SkipStep.JumpLogical -> jumpToLogicalIndex(p, step.targetIndex, startPlayback = true)
+                    SkipStep.None -> Unit
                 }
             }
         }
@@ -577,10 +717,13 @@ class PlaybackController @Inject constructor(
 
     fun skipToQueueIndex(index: Int) {
         scope.launch {
-            player?.let { p ->
-                if (index in queueSongs.indices) {
-                    jumpToLogicalIndex(p, index, startPlayback = true)
-                }
+            val p = player ?: if (queueSongs.isNotEmpty() && ensureServiceStarted()) {
+                getOrCreatePlayer()
+            } else {
+                return@launch
+            }
+            if (index in queueSongs.indices) {
+                jumpToLogicalIndex(p, index, startPlayback = true)
             }
         }
     }
@@ -596,32 +739,33 @@ class PlaybackController @Inject constructor(
                 return@launch
             }
             val newShuffle = !logicalShuffleEnabled
-            logicalShuffleEnabled = newShuffle
-            p.shuffleModeEnabled = false
             val curIdx = logicalIndex(p)
             val currentSong = queueSongs.getOrNull(curIdx)
             if (newShuffle) {
                 val baseSnapshot = queueSongs.toList()
+                val startGen = queueGeneration
+                val shuffled = shuffleQueueSnapshotIfUnchanged(
+                    baseSnapshot = baseSnapshot,
+                    currentIndex = curIdx,
+                    startGeneration = startGen,
+                    currentGeneration = { queueGeneration },
+                    defaultDispatcher = dispatchers.default,
+                ) ?: return@launch
                 unshuffledQueue = baseSnapshot.toMutableList()
-                val shuffled = withContext(dispatchers.default) {
-                    if (currentSong != null) {
-                        val rest = baseSnapshot.filterIndexed { i, _ -> i != curIdx }.shuffled()
-                        mutableListOf(currentSong).apply { addAll(rest) }
-                    } else {
-                        baseSnapshot.shuffled().toMutableList()
-                    }
-                }
-                // Guard against queue replacement while shuffling in background
-                if (queueSongs.size == baseSnapshot.size) {
-                    queueSongs = shuffled
-                    val anchorIdx = if (currentSong != null) 0 else -1
-                    reanchorWindowAroundCurrentItem(p, anchorIdx)
-                }
+                logicalShuffleEnabled = true
+                p.shuffleModeEnabled = false
+                queueSongs = shuffled
+                queueGeneration++
+                val anchorIdx = if (currentSong != null) 0 else -1
+                reanchorWindowAroundCurrentItem(p, anchorIdx)
             } else {
+                logicalShuffleEnabled = false
+                p.shuffleModeEnabled = false
                 val original = unshuffledQueue?.toMutableList()
                 unshuffledQueue = null
                 if (original != null) {
                     queueSongs = original
+                    queueGeneration++
                     val restoredIdx = currentSong?.let { cur ->
                         queueSongs.indexOfFirst { it.id == cur.id && it.filePath == cur.filePath }
                     } ?: -1
@@ -694,69 +838,190 @@ class PlaybackController @Inject constructor(
 
     fun playExternalUri(uriString: String, displayTitle: String? = null) {
         val uri = uriString.toUri()
-        val format = AudioFormatDetector.detect(headerBytes = null, mimeType = null, fileNameOrPath = uriString)
-        val syntheticId = -((uriString.hashCode().toLong() and 0x7FFF_FFFFL).coerceAtLeast(1L))
-        val song = Song(
-            id = syntheticId,
-            title = displayTitle ?: uri.lastPathSegment ?: "Audio Track",
-            artist = "External File",
-            album = "",
-            filePath = uriString,
-            contentUri = uriString,
-            audioFormat = format,
-        )
-        playSongs(listOf(song), 0)
+        scope.launch {
+            val resolved = withContext(dispatchers.io) {
+                resolveExternalAudioMetadata(
+                    uriString = uriString,
+                    explicitDisplayTitle = displayTitle,
+                    fallbackLastPathSegment = uri.lastPathSegment,
+                    queryDisplayName = {
+                        runCatching {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(OpenableColumns.DISPLAY_NAME),
+                                null,
+                                null,
+                                null,
+                            )?.use { cursor ->
+                                val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (col >= 0 && cursor.moveToFirst()) cursor.getString(col) else null
+                            }
+                        }.getOrNull()
+                    },
+                    resolveMimeType = {
+                        runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                    },
+                    detectFromHeader = { mime, fileNameHint ->
+                        runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                AudioFormatDetector.detectFromStream(
+                                    inputStream = stream,
+                                    mimeType = mime,
+                                    fileNameOrPath = fileNameHint ?: uriString,
+                                )
+                            }
+                        }.getOrNull()
+                    },
+                )
+            }
+            val syntheticId = -((uriString.hashCode().toLong() and 0x7FFF_FFFFL).coerceAtLeast(1L))
+            val song = Song(
+                id = syntheticId,
+                title = resolved.title,
+                artist = "External File",
+                album = "",
+                filePath = uriString,
+                contentUri = uriString,
+                mimeType = resolved.mimeType,
+                audioFormat = resolved.audioFormat,
+            )
+            playSongs(listOf(song), 0)
+        }
     }
 
     fun clearError() {
         _playbackState.update { it.copy(errorMessage = null) }
     }
 
-    fun updateSongInQueue(updatedSong: Song) {
-        scope.launch {
-            var changed = false
+    data class ActiveSongSuspension(
+        val songId: Long,
+        val positionMs: Long,
+        val wasPlaying: Boolean,
+    )
+
+    suspend fun suspendIfPlayingSong(songId: Long): ActiveSongSuspension? = withContext(dispatchers.main) {
+        val p = player ?: return@withContext null
+        val cur = queueSongs.getOrNull(logicalIndex(p)) ?: return@withContext null
+        if (cur.id != songId) return@withContext null
+        val snapshot = ActiveSongSuspension(
+            songId = songId,
+            positionMs = p.currentPosition.coerceAtLeast(0L),
+            wasPlaying = p.isPlaying || p.playWhenReady,
+        )
+        if (p.playbackState != Player.STATE_IDLE) {
+            p.stop()
+        }
+        snapshot
+    }
+
+    suspend fun resumeAfterFileMutation(updatedSong: Song, suspension: ActiveSongSuspension?) {
+        withContext(dispatchers.main) {
             val p = player
-            val newMediaItem by lazy { updatedSong.toMediaItem() }
-            queueSongs.forEachIndexed { idx, existing ->
-                if (existing.id == updatedSong.id) {
-                    queueSongs[idx] = updatedSong
-                    changed = true
-                    if (p != null && idx in windowStartIndex until windowEndExclusive) {
-                        val localIdx = idx - windowStartIndex
-                        if (localIdx in 0 until p.mediaItemCount) {
-                            p.replaceMediaItem(localIdx, newMediaItem)
+            applySongUpdateToQueue(p, updatedSong)
+            if (p != null && suspension != null) {
+                val curIdx = logicalIndex(p)
+                if (queueSongs.getOrNull(curIdx)?.id == suspension.songId) {
+                    val localIdx = curIdx - windowStartIndex
+                    if (localIdx in 0 until p.mediaItemCount) {
+                        p.seekTo(localIdx, suspension.positionMs)
+                        p.prepare()
+                        if (suspension.wasPlaying) {
+                            fadeInAndPlay(p)
                         }
                     }
-                }
-            }
-            unshuffledQueue?.forEachIndexed { idx, existing ->
-                if (existing.id == updatedSong.id) {
-                    unshuffledQueue?.set(idx, updatedSong)
-                }
-            }
-            if (changed) {
-                _playbackState.update { state ->
-                    val newCurrent = if (state.currentSong?.id == updatedSong.id) updatedSong else state.currentSong
-                    state.copy(currentSong = newCurrent, queue = queueSongs.toList())
+                    syncStateFromPlayer(p, explicitPositionMs = suspension.positionMs)
                 }
             }
         }
     }
 
+    fun updateSongInQueue(updatedSong: Song) {
+        scope.launch {
+            applySongUpdateToQueue(player, updatedSong)
+        }
+    }
+
+    private fun applySongUpdateToQueue(p: ExoPlayer?, updatedSong: Song) {
+        var changed = false
+        val newMediaItem by lazy { updatedSong.toMediaItem() }
+        queueSongs.forEachIndexed { idx, existing ->
+            if (existing.id == updatedSong.id) {
+                queueSongs[idx] = updatedSong
+                changed = true
+                if (p != null && idx in windowStartIndex until windowEndExclusive) {
+                    val localIdx = idx - windowStartIndex
+                    if (localIdx in 0 until p.mediaItemCount) {
+                        p.replaceMediaItem(localIdx, newMediaItem)
+                    }
+                }
+            }
+        }
+        unshuffledQueue?.forEachIndexed { idx, existing ->
+            if (existing.id == updatedSong.id) {
+                unshuffledQueue?.set(idx, updatedSong)
+            }
+        }
+        if (changed) {
+            queueGeneration++
+            _playbackState.update { state ->
+                val newCurrent = if (state.currentSong?.id == updatedSong.id) updatedSong else state.currentSong
+                state.copy(currentSong = newCurrent, queue = queueSongs.toList())
+            }
+        }
+    }
+
+    @Synchronized
     fun release() {
-        flushListeningTime(stillPlaying = false)
-        player?.let(::saveCurrentPositionIfEnabled)
-        positionTickerJob?.cancel()
-        sleepTimerJob?.cancel()
-        fadeJob?.cancel()
-        unregisterHeadsetDeviceCallback()
-        updateShakeSensorState(isPlaying = false)
-        serviceStarted = false
-        _serviceActive.value = false
-        audioEffectsController.releaseEffects()
-        player?.removeListener(playerListener)
-        player?.release()
-        player = null
+        val p = player
+        playerInstanceGeneration++
+        releasePlaybackResources(
+            flushListening = { flushListeningTime(stillPlaying = false) },
+            snapshotResumeAndSaveSession = {
+                if (p != null) {
+                    snapshotResumeStateBeforeRelease(
+                        logicalIndex = logicalIndex(p),
+                        queueSize = queueSongs.size,
+                        currentPositionMs = p.currentPosition,
+                        repeatMode = p.repeatMode,
+                        shuffleModeEnabled = p.shuffleModeEnabled,
+                    )?.let { resume ->
+                        lastLogicalIndex = resume.logicalIndex
+                        pendingResumePositionMs = resume.positionMs
+                        pendingResumeRepeatMode = resume.repeatMode
+                        pendingResumeShuffleEnabled = resume.shuffleModeEnabled
+                    }
+                    saveCurrentPositionIfEnabled(p)
+                }
+            },
+            cancelJobsAndResetGain = {
+                positionTickerJob?.cancel()
+                positionTickerJob = null
+                sleepTimerJob?.cancel()
+                sleepTimerJob = null
+                fadeJob?.cancel()
+                fadeJob = null
+                yaazhAudioProcessor.fadeMultiplier = 1f
+            },
+            unregisterHardware = {
+                unregisterHeadsetDeviceCallback()
+                updateShakeSensorState(isPlaying = false)
+                serviceStarted = false
+                _serviceActive.value = false
+                audioEffectsController.releaseEffects()
+            },
+            releasePlayerInstance = {
+                p?.removeListener(playerListener)
+                p?.release()
+                player = null
+                _playbackState.update {
+                    it.copy(
+                        isPlaying = false,
+                        sleepTimerRemainingMs = null,
+                        activeDecoderName = "Media3 ExoPlayer",
+                    )
+                }
+            },
+        )
     }
 
     private fun flushListeningTime(stillPlaying: Boolean) {
@@ -840,9 +1105,6 @@ class PlaybackController @Inject constructor(
     private fun shouldPauseOnUnplug(behavior: HeadsetBehavior): Boolean =
         behavior == HeadsetBehavior.PAUSE_ON_UNPLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
 
-    private fun shouldResumeOnPlug(behavior: HeadsetBehavior): Boolean =
-        behavior == HeadsetBehavior.RESUME_ON_PLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
-
     private fun isExternalHeadsetDevice(info: AudioDeviceInfo): Boolean = when (info.type) {
         AudioDeviceInfo.TYPE_WIRED_HEADSET,
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
@@ -870,8 +1132,13 @@ class PlaybackController @Inject constructor(
                 }
                 if (newlyConnected) {
                     val p = player ?: return
-                    if (queueSongs.isNotEmpty() && !p.isPlaying && shouldResumeOnPlug(playbackPreferences.headsetBehavior)) {
-                        ensureServiceStarted()
+                    if (canAutoResumeOnHeadsetPlug(
+                            queueNotEmpty = queueSongs.isNotEmpty(),
+                            isPlaying = p.isPlaying,
+                            behavior = playbackPreferences.headsetBehavior,
+                            ensureService = ::ensureServiceStarted,
+                        )
+                    ) {
                         if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
                             p.prepare()
                         }
@@ -914,9 +1181,7 @@ class PlaybackController @Inject constructor(
     }
 
     fun onServiceDestroyed() {
-        flushSessionNow()
-        serviceStarted = false
-        _serviceActive.value = false
+        release()
     }
 
     fun flushSessionNow() {
@@ -973,19 +1238,17 @@ class PlaybackController @Inject constructor(
 
                 _playbackState.update { it.copy(positionMs = pos, durationMs = dur) }
 
-                val crossfadeMs = playbackPreferences.crossfadeDurationSec * 1000L
-                if (crossfadeMs > 0L && dur > crossfadeMs && p.hasNextMediaItem()) {
-                    val remaining = dur - pos
-                    if (remaining in 1..crossfadeMs) {
-                        yaazhAudioProcessor.fadeMultiplier = (remaining.toFloat() / crossfadeMs).coerceIn(0.08f, 1f)
-                        crossfadeTriggeredForIndex = idx
-                    } else {
-                        crossfadeTriggeredForIndex = -1
-                        if (fadeJob?.isActive != true) {
-                            yaazhAudioProcessor.fadeMultiplier = 1f
-                        }
-                    }
-                } else if (crossfadeTriggeredForIndex != -1) {
+                val crossfadeGain = computeCrossfadeMultiplier(
+                    crossfadeMs = playbackPreferences.crossfadeDurationSec * 1000L,
+                    durationMs = dur,
+                    positionMs = pos,
+                    repeatMode = p.repeatMode,
+                    hasNextMediaItem = p.hasNextMediaItem(),
+                )
+                if (crossfadeGain != null) {
+                    yaazhAudioProcessor.fadeMultiplier = crossfadeGain
+                    crossfadeTriggeredForIndex = idx
+                } else {
                     crossfadeTriggeredForIndex = -1
                     if (fadeJob?.isActive != true) {
                         yaazhAudioProcessor.fadeMultiplier = 1f
@@ -1139,14 +1402,18 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    private fun isWindowedQueue(): Boolean = queueSongs.size > MAX_UNWINDOWED_QUEUE_SIZE
+
+    private fun toDomainRepeatMode(playerRepeatMode: Int): RepeatMode = when (playerRepeatMode) {
+        Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+        else -> RepeatMode.OFF
+    }
+
     private fun currentSkipBounds(p: ExoPlayer): SkipBounds {
         val idx = logicalIndex(p)
-        val repeat = when (p.repeatMode) {
-            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-            else -> RepeatMode.OFF
-        }
-        val isWindowed = queueSongs.size > MAX_UNWINDOWED_QUEUE_SIZE
+        val repeat = toDomainRepeatMode(p.repeatMode)
+        val isWindowed = isWindowedQueue()
         val effectiveShuffle = if (isWindowed) logicalShuffleEnabled else p.shuffleModeEnabled
         val timeline = p.currentTimeline
         val localIdx = p.currentMediaItemIndex
@@ -1177,7 +1444,7 @@ class PlaybackController @Inject constructor(
         } else {
             "Media3 ExoPlayer"
         }
-        val effectiveShuffle = if (queueSongs.size > MAX_UNWINDOWED_QUEUE_SIZE) {
+        val effectiveShuffle = if (isWindowedQueue()) {
             logicalShuffleEnabled
         } else {
             p.shuffleModeEnabled
@@ -1192,11 +1459,7 @@ class PlaybackController @Inject constructor(
                 positionMs = explicitPositionMs ?: p.currentPosition.coerceAtLeast(0L),
                 durationMs = dur,
                 shuffleEnabled = effectiveShuffle,
-                repeatMode = when (p.repeatMode) {
-                    Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-                    Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-                    else -> RepeatMode.OFF
-                },
+                repeatMode = toDomainRepeatMode(p.repeatMode),
                 canSkipPrevious = skipBounds.canSkipPrevious,
                 canSkipNext = skipBounds.canSkipNext,
                 playbackSpeed = p.playbackParameters.speed,
@@ -1413,4 +1676,222 @@ internal fun computeSkipBounds(
             canSkipNext = logicalIndex < queueSize - 1,
         )
     }
+}
+
+internal fun shouldResumeOnPlug(behavior: HeadsetBehavior): Boolean =
+    behavior == HeadsetBehavior.RESUME_ON_PLUG || behavior == HeadsetBehavior.PAUSE_AND_RESUME
+
+internal fun canAutoResumeOnHeadsetPlug(
+    queueNotEmpty: Boolean,
+    isPlaying: Boolean,
+    behavior: HeadsetBehavior,
+    ensureService: () -> Boolean,
+): Boolean {
+    if (!queueNotEmpty || isPlaying || !shouldResumeOnPlug(behavior)) return false
+    return ensureService()
+}
+
+internal sealed interface SkipStep {
+    data object PlayerTimeline : SkipStep
+    data class JumpLogical(val targetIndex: Int) : SkipStep
+    data object None : SkipStep
+}
+
+internal fun chooseNextStep(
+    queueSize: Int,
+    logicalIndex: Int,
+    windowEndExclusive: Int,
+    repeatMode: RepeatMode,
+    isWindowed: Boolean,
+    hasNextInTimeline: Boolean,
+): SkipStep {
+    if (queueSize <= 0 || logicalIndex !in 0 until queueSize) return SkipStep.None
+    if (!isWindowed) {
+        return if (hasNextInTimeline) SkipStep.PlayerTimeline else SkipStep.None
+    }
+    return when {
+        logicalIndex == queueSize - 1 && repeatMode == RepeatMode.ALL -> SkipStep.JumpLogical(0)
+        logicalIndex + 1 < windowEndExclusive -> SkipStep.PlayerTimeline
+        logicalIndex < queueSize - 1 -> SkipStep.JumpLogical(logicalIndex + 1)
+        else -> SkipStep.None
+    }
+}
+
+internal fun choosePreviousStep(
+    queueSize: Int,
+    logicalIndex: Int,
+    windowStartIndex: Int,
+    repeatMode: RepeatMode,
+    isWindowed: Boolean,
+    hasPreviousInTimeline: Boolean,
+): SkipStep {
+    if (queueSize <= 0 || logicalIndex !in 0 until queueSize) return SkipStep.None
+    if (!isWindowed) {
+        return if (hasPreviousInTimeline) SkipStep.PlayerTimeline else SkipStep.None
+    }
+    return when {
+        logicalIndex == 0 && repeatMode == RepeatMode.ALL -> SkipStep.JumpLogical(queueSize - 1)
+        logicalIndex > windowStartIndex && logicalIndex > 0 -> SkipStep.PlayerTimeline
+        logicalIndex > 0 -> SkipStep.JumpLogical(logicalIndex - 1)
+        else -> SkipStep.None
+    }
+}
+
+/**
+ * Computes a shuffled queue snapshot on [defaultDispatcher] keeping the current song at index 0,
+ * returning `null` if the queue generation changed while shuffling so a replacement queue
+ * (even of identical length) is never overwritten by stale tracks.
+ */
+internal suspend fun shuffleQueueSnapshotIfUnchanged(
+    baseSnapshot: List<Song>,
+    currentIndex: Int,
+    startGeneration: Long,
+    currentGeneration: () -> Long,
+    defaultDispatcher: CoroutineDispatcher,
+): MutableList<Song>? {
+    val currentSong = baseSnapshot.getOrNull(currentIndex)
+    val shuffled = withContext(defaultDispatcher) {
+        if (currentSong != null) {
+            val rest = baseSnapshot.filterIndexed { i, _ -> i != currentIndex }.shuffled()
+            mutableListOf(currentSong).apply { addAll(rest) }
+        } else {
+            baseSnapshot.shuffled().toMutableList()
+        }
+    }
+    return if (startGeneration == currentGeneration()) shuffled else null
+}
+
+internal data class EmptyQueueResetValues(
+    val logicalShuffleEnabled: Boolean = false,
+    val windowStartIndex: Int = 0,
+    val windowEndExclusive: Int = 0,
+    val lastLogicalIndex: Int = -1,
+    val crossfadeTriggeredForIndex: Int = -1,
+)
+
+internal fun clearPlaybackStateMetadata(state: PlaybackState): PlaybackState =
+    state.copy(
+        currentSong = null,
+        queue = emptyList(),
+        currentIndex = -1,
+        isPlaying = false,
+        positionMs = 0L,
+        durationMs = 0L,
+        shuffleEnabled = false,
+        canSkipPrevious = false,
+        canSkipNext = false,
+    )
+
+internal inline fun applyEmptyQueueTransition(
+    remainingCount: Int,
+    resetIndicesAndFlags: (EmptyQueueResetValues) -> Unit,
+    stopPlayerAndClearItems: () -> Unit,
+    clearPersistedSession: () -> Unit,
+    syncState: () -> Unit,
+): Boolean {
+    if (remainingCount > 0) return false
+    resetIndicesAndFlags(EmptyQueueResetValues())
+    stopPlayerAndClearItems()
+    clearPersistedSession()
+    syncState()
+    return true
+}
+
+internal fun computeCrossfadeMultiplier(
+    crossfadeMs: Long,
+    durationMs: Long,
+    positionMs: Long,
+    repeatMode: Int,
+    hasNextMediaItem: Boolean,
+): Float? {
+    if (crossfadeMs <= 0L || durationMs <= crossfadeMs) return null
+    if (repeatMode == Player.REPEAT_MODE_ONE || !hasNextMediaItem) return null
+    val remaining = durationMs - positionMs
+    return if (remaining in 1..crossfadeMs) {
+        (remaining.toFloat() / crossfadeMs).coerceIn(0.08f, 1f)
+    } else {
+        null
+    }
+}
+
+internal data class PendingPlayerResumeState(
+    val logicalIndex: Int,
+    val positionMs: Long,
+    val repeatMode: Int,
+    val shuffleModeEnabled: Boolean,
+)
+
+internal fun snapshotResumeStateBeforeRelease(
+    logicalIndex: Int,
+    queueSize: Int,
+    currentPositionMs: Long,
+    repeatMode: Int,
+    shuffleModeEnabled: Boolean,
+): PendingPlayerResumeState? {
+    if (queueSize <= 0 || logicalIndex !in 0 until queueSize) return null
+    return PendingPlayerResumeState(
+        logicalIndex = logicalIndex,
+        positionMs = currentPositionMs.coerceAtLeast(0L),
+        repeatMode = repeatMode,
+        shuffleModeEnabled = shuffleModeEnabled,
+    )
+}
+
+internal inline fun releasePlaybackResources(
+    flushListening: () -> Unit,
+    snapshotResumeAndSaveSession: () -> Unit,
+    cancelJobsAndResetGain: () -> Unit,
+    unregisterHardware: () -> Unit,
+    releasePlayerInstance: () -> Unit,
+) {
+    flushListening()
+    snapshotResumeAndSaveSession()
+    cancelJobsAndResetGain()
+    unregisterHardware()
+    releasePlayerInstance()
+}
+
+internal data class ResolvedExternalAudioMetadata(
+    val title: String,
+    val mimeType: String,
+    val audioFormat: AudioFormat,
+)
+
+internal fun resolveExternalAudioMetadata(
+    uriString: String,
+    explicitDisplayTitle: String?,
+    fallbackLastPathSegment: String?,
+    queryDisplayName: () -> String?,
+    resolveMimeType: () -> String?,
+    detectFromHeader: (mimeType: String?, fileNameHint: String?) -> AudioFormat?,
+): ResolvedExternalAudioMetadata {
+    val openableName = queryDisplayName()?.trim()?.ifBlank { null }
+    val contentMime = resolveMimeType()?.trim()?.takeIf { it.isNotBlank() && it != "*/*" }
+    val nameForDetection = openableName ?: fallbackLastPathSegment?.takeIf { it.isNotBlank() } ?: uriString
+    val detectedFormat = detectFromHeader(contentMime, nameForDetection)
+        ?.takeIf { it != AudioFormat.UNKNOWN }
+        ?: AudioFormatDetector.detect(
+            headerBytes = null,
+            mimeType = contentMime,
+            fileNameOrPath = nameForDetection,
+        )
+    val rawTitle = explicitDisplayTitle?.trim()?.ifBlank { null }
+        ?: openableName
+        ?: fallbackLastPathSegment?.substringAfterLast('/')?.trim()?.ifBlank { null }
+        ?: "Audio Track"
+    val dot = rawTitle.lastIndexOf('.')
+    val title = if (dot > 0 && AudioFormat.fromExtension(rawTitle.substring(dot + 1)) != AudioFormat.UNKNOWN) {
+        rawTitle.substring(0, dot)
+    } else {
+        rawTitle
+    }
+    val effectiveMime = contentMime?.takeIf { AudioFormat.fromMimeType(it) != AudioFormat.UNKNOWN }
+        ?: detectedFormat.mimeTypes.firstOrNull()
+        ?: contentMime
+        ?: ""
+    return ResolvedExternalAudioMetadata(
+        title = title,
+        mimeType = effectiveMime,
+        audioFormat = detectedFormat,
+    )
 }

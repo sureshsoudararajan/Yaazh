@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 @HiltViewModel
@@ -22,7 +23,6 @@ class MainViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
     private var startupRestoreTriggered = false
-    private var startupScanTriggered = false
 
     fun initializePlayback(forceAutoPlay: Boolean) {
         if (startupRestoreTriggered) {
@@ -58,8 +58,7 @@ class MainViewModel @Inject constructor(
         )
 
     fun onStartupWithAudioPermission() {
-        if (startupScanTriggered) return
-        startupScanTriggered = true
+        if (!startupScanTriggered.compareAndSet(false, true)) return
         viewModelScope.launch {
             if (preferencesRepository.playbackPreferences.first().autoScanOnStartup) {
                 libraryRepository.scanLibrary(forceRebuild = false)
@@ -68,10 +67,14 @@ class MainViewModel @Inject constructor(
     }
 
     fun onAudioPermissionGranted() {
-        startupScanTriggered = true
+        startupScanTriggered.set(true)
         viewModelScope.launch {
             libraryRepository.scanLibrary(forceRebuild = false)
         }
+    }
+
+    private companion object {
+        val startupScanTriggered = AtomicBoolean(false)
     }
 
     fun togglePlayPause() = playbackRepository.togglePlayPause()

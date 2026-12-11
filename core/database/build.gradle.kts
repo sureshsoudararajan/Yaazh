@@ -4,6 +4,10 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.sureshsoudararajan.yaazh.core.database"
     compileSdk {

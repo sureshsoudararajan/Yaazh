@@ -70,19 +70,8 @@ class PlaylistRepositoryImpl @Inject constructor(
                         },
                     )
                 } else {
-                    val needsStats = parsedSmartRules.values.any { rule ->
-                        rule != null && rule.type in PLAY_STATS_SMART_TYPES
-                    }
-                    val statsFlow = if (needsStats) songStatsDao.observeAll() else flowOf(emptyList())
-                    combine(songDao.observeAllByTitleAsc(), statsFlow) { allSongs, statsList ->
-                        val statsBySongId = statsList.associateBy { it.songId }
-                        val domainSongs = allSongs.map { song ->
-                            val stats = statsBySongId[song.id]
-                            song.toDomain(
-                                playCount = stats?.playCount ?: 0,
-                                lastPlayedMs = stats?.lastPlayedMs ?: 0L,
-                            )
-                        }
+                    songDao.observeAllByTitleAsc().map { rows ->
+                        val domainSongs = rows.map { it.toDomain() }
                         summaries.map { row ->
                             val entity = row.playlist
                             val rule = parsedSmartRules[entity.id]
@@ -115,25 +104,8 @@ class PlaylistRepositoryImpl @Inject constructor(
                     runCatching { json.decodeFromString<SmartPlaylistRule>(it) }.getOrNull()
                 }
                 if (entity?.isSmart == true && rule != null) {
-                    if (rule.type in PLAY_STATS_SMART_TYPES) {
-                        combine(
-                            songDao.observeAllByTitleAsc(),
-                            songStatsDao.observeAll(),
-                        ) { songs, statsList ->
-                            val statsBySongId = statsList.associateBy { it.songId }
-                            val domainSongs = songs.map { song ->
-                                val stats = statsBySongId[song.id]
-                                song.toDomain(
-                                    playCount = stats?.playCount ?: 0,
-                                    lastPlayedMs = stats?.lastPlayedMs ?: 0L,
-                                )
-                            }
-                            evaluateSmartRule(rule, domainSongs)
-                        }
-                    } else {
-                        songDao.observeAllByTitleAsc().map { songs ->
-                            evaluateSmartRule(rule, songs.map { it.toDomain() })
-                        }
+                    songDao.observeAllByTitleAsc().map { rows ->
+                        evaluateSmartRule(rule, rows.map { it.toDomain() })
                     }
                 } else {
                     playlistDao.observePlaylistSongs(playlistId).map { list -> list.map { it.toDomain() } }

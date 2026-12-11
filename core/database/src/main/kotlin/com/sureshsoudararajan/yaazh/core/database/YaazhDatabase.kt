@@ -49,8 +49,8 @@ import javax.inject.Singleton
         SearchHistoryEntity::class,
         SongStatsEntity::class,
     ],
-    version = 3,
-    exportSchema = false,
+    version = 4,
+    exportSchema = true,
 )
 abstract class YaazhDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
@@ -162,7 +162,7 @@ abstract class YaazhDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_date_added_sec` ON `songs` (`date_added_sec`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_is_favorite` ON `songs` (`is_favorite`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_file_size_bytes` ON `songs` (`file_size_bytes`)")
-                db.execSQL("INSERT INTO `songs_fts`(`songs_fts`) VALUES('rebuild')")
+                recreateSongsFtsContentSync(db)
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `song_stats` (
@@ -185,6 +185,25 @@ abstract class YaazhDatabase : RoomDatabase() {
                 db.execSQL("DROP TABLE IF EXISTS `song_stats_stage`")
             }
         }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Restores Room FTS4 content-sync triggers dropped by earlier v2->v3 DROP TABLE songs.
+                recreateSongsFtsContentSync(db)
+            }
+        }
+
+        private fun recreateSongsFtsContentSync(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TRIGGER IF EXISTS `room_fts_content_sync_songs_fts_BEFORE_UPDATE`")
+            db.execSQL("DROP TRIGGER IF EXISTS `room_fts_content_sync_songs_fts_BEFORE_DELETE`")
+            db.execSQL("DROP TRIGGER IF EXISTS `room_fts_content_sync_songs_fts_AFTER_UPDATE`")
+            db.execSQL("DROP TRIGGER IF EXISTS `room_fts_content_sync_songs_fts_AFTER_INSERT`")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_songs_fts_BEFORE_UPDATE` BEFORE UPDATE ON `songs` BEGIN DELETE FROM `songs_fts` WHERE `docid`=OLD.`rowid`; END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_songs_fts_BEFORE_DELETE` BEFORE DELETE ON `songs` BEGIN DELETE FROM `songs_fts` WHERE `docid`=OLD.`rowid`; END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_songs_fts_AFTER_UPDATE` AFTER UPDATE ON `songs` BEGIN INSERT INTO `songs_fts`(`docid`, `title`, `artist`, `album`, `album_artist`, `genre`, `file_path`) VALUES (NEW.`rowid`, NEW.`title`, NEW.`artist`, NEW.`album`, NEW.`album_artist`, NEW.`genre`, NEW.`file_path`); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS `room_fts_content_sync_songs_fts_AFTER_INSERT` AFTER INSERT ON `songs` BEGIN INSERT INTO `songs_fts`(`docid`, `title`, `artist`, `album`, `album_artist`, `genre`, `file_path`) VALUES (NEW.`rowid`, NEW.`title`, NEW.`artist`, NEW.`album`, NEW.`album_artist`, NEW.`genre`, NEW.`file_path`); END")
+            db.execSQL("INSERT INTO `songs_fts`(`songs_fts`) VALUES('rebuild')")
+        }
     }
 }
 
@@ -199,7 +218,11 @@ object DatabaseModule {
             YaazhDatabase::class.java,
             "yaazh_library.db",
         )
-            .addMigrations(YaazhDatabase.MIGRATION_1_2, YaazhDatabase.MIGRATION_2_3)
+            .addMigrations(
+                YaazhDatabase.MIGRATION_1_2,
+                YaazhDatabase.MIGRATION_2_3,
+                YaazhDatabase.MIGRATION_3_4,
+            )
             .addCallback(
                 object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {

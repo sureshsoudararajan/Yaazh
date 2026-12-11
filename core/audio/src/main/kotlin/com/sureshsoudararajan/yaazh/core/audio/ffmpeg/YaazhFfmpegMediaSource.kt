@@ -122,17 +122,27 @@ private class FfmpegMediaPeriod(
 
     private val ioDispatchers = dispatchers
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    @Volatile
     private var callerHandler: Handler? = null
+    @Volatile
     private var periodCallback: MediaPeriod.Callback? = null
+    @Volatile
     private var prepareError: IOException? = null
+    @Volatile
     private var prepared = false
+    @Volatile
     private var bridge: FfmpegStreamBridge? = null
     @Volatile
     private var sessionHandle: Long = 0L
+    @Volatile
     private var trackFormat: Format? = null
+    @Volatile
     private var trackGroupArray: TrackGroupArray = TrackGroupArray.EMPTY
+    @Volatile
     private var sampleStream: FfmpegSampleStream? = null
+    @Volatile
     private var durationUs: Long = C.TIME_UNSET
+    @Volatile
     private var bytesPerSecond: Long = 0L
 
     private val queueLock = Any()
@@ -146,6 +156,7 @@ private class FfmpegMediaPeriod(
     private var producerEofOrError: Boolean = false
     @Volatile
     private var released: Boolean = false
+    @Volatile
     private var producerJob: Job? = null
 
     override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
@@ -363,9 +374,10 @@ private class FfmpegMediaPeriod(
             if (outStreams[i] != null && (selections[i] == null || !mayRetainStreamFlags[i])) {
                 outStreams[i] = null
             }
-            if (outStreams[i] == null && selections[i] != null && trackFormat != null) {
+            val resolvedTrackFormat = trackFormat
+            if (outStreams[i] == null && selections[i] != null && resolvedTrackFormat != null) {
                 val stream = FfmpegSampleStream(
-                    format = trackFormat!!,
+                    format = resolvedTrackFormat,
                     pollChunk = ::pollNextChunk,
                     hasReadyChunk = ::hasReadyChunk,
                 )

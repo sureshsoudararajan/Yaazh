@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -36,6 +37,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.sureshsoudararajan.yaazh.core.model.LibraryCategory
 import com.sureshsoudararajan.yaazh.core.model.ThemeMode
 import com.sureshsoudararajan.yaazh.core.ui.theme.YaazhTheme
@@ -69,7 +73,7 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.SYSTEM -> systemDark
             }
 
-            val permPrefs = remember { getSharedPreferences("yaazh_permissions", MODE_PRIVATE) }
+            val ioScope = rememberCoroutineScope()
             val requiredPermissions = remember {
                 buildList {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -90,29 +94,42 @@ class MainActivity : ComponentActivity() {
                     ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
                 }
             }
+            val allFilesAccessSupported = BuildConfig.ENABLE_ALL_FILES_ACCESS
             var hasAllFilesAccess by remember {
                 mutableStateOf(
-                    Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager(),
+                    !allFilesAccessSupported ||
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                        Environment.isExternalStorageManager(),
                 )
             }
-            var allFilesDismissed by remember {
-                mutableStateOf(permPrefs.getBoolean("all_files_prompt_dismissed", false))
-            }
+            var allFilesDismissed by remember { mutableStateOf(true) }
             var showPermissionsPopup by remember { mutableStateOf(missingAtStart.isNotEmpty()) }
-            var showAllFilesPopup by remember {
-                mutableStateOf(
-                    missingAtStart.isEmpty() &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                        !hasAllFilesAccess &&
-                        !allFilesDismissed,
-                )
+            var showAllFilesPopup by remember { mutableStateOf(false) }
+
+            fun canPromptAllFilesAccess(dismissed: Boolean): Boolean =
+                allFilesAccessSupported &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    !Environment.isExternalStorageManager() &&
+                    !dismissed
+
+            fun dismissAllFilesPopup() {
+                allFilesDismissed = true
+                showAllFilesPopup = false
+                ioScope.launch(Dispatchers.IO) {
+                    applicationContext.getSharedPreferences("yaazh_permissions", MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("all_files_prompt_dismissed", true)
+                        .apply()
+                }
             }
 
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
-                        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+                        val granted = !allFilesAccessSupported ||
+                            Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                            Environment.isExternalStorageManager()
                         hasAllFilesAccess = granted
                         if (granted) showAllFilesPopup = false
                     }
@@ -135,15 +152,22 @@ class MainActivity : ComponentActivity() {
                 if (audioGranted) {
                     mainViewModel.onAudioPermissionGranted()
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                    !Environment.isExternalStorageManager() &&
-                    !allFilesDismissed
-                ) {
+                if (canPromptAllFilesAccess(allFilesDismissed)) {
                     showAllFilesPopup = true
                 }
             }
 
             LaunchedEffect(Unit) {
+                if (allFilesAccessSupported) {
+                    val dismissed = withContext(Dispatchers.IO) {
+                        applicationContext.getSharedPreferences("yaazh_permissions", MODE_PRIVATE)
+                            .getBoolean("all_files_prompt_dismissed", false)
+                    }
+                    allFilesDismissed = dismissed
+                    if (missingAtStart.isEmpty() && !hasAllFilesAccess && !dismissed) {
+                        showAllFilesPopup = true
+                    }
+                }
                 val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Manifest.permission.READ_MEDIA_AUDIO
                 } else {
@@ -224,10 +248,7 @@ class MainActivity : ComponentActivity() {
                                 TextButton(
                                     onClick = {
                                         showPermissionsPopup = false
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                                            !Environment.isExternalStorageManager() &&
-                                            !allFilesDismissed
-                                        ) {
+                                        if (canPromptAllFilesAccess(allFilesDismissed)) {
                                             showAllFilesPopup = true
                                         }
                                     },
@@ -239,13 +260,13 @@ class MainActivity : ComponentActivity() {
                     } else {
                         showPermissionsPopup = false
                     }
-                } else if (showAllFilesPopup && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
+                } else if (allFilesAccessSupported &&
+                    showAllFilesPopup &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    !hasAllFilesAccess
+                ) {
                     AlertDialog(
-                        onDismissRequest = {
-                            allFilesDismissed = true
-                            permPrefs.edit().putBoolean("all_files_prompt_dismissed", true).apply()
-                            showAllFilesPopup = false
-                        },
+                        onDismissRequest = ::dismissAllFilesPopup,
                         title = { Text("Allow All Files Access") },
                         text = {
                             Text(
@@ -269,13 +290,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         dismissButton = {
-                            TextButton(
-                                onClick = {
-                                    allFilesDismissed = true
-                                    permPrefs.edit().putBoolean("all_files_prompt_dismissed", true).apply()
-                                    showAllFilesPopup = false
-                                },
-                            ) {
+                            TextButton(onClick = ::dismissAllFilesPopup) {
                                 Text("Not Now")
                             }
                         },
@@ -303,7 +318,7 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return
-                mainViewModel.playExternalUri(uri.toString(), uri.lastPathSegment)
+                mainViewModel.playExternalUri(uri.toString(), null)
             }
             "com.sureshsoudararajan.yaazh.SHORTCUT_SEARCH" -> {
                 pendingShortcut = ShortcutDestination.SEARCH

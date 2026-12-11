@@ -20,6 +20,7 @@ import com.sureshsoudararajan.yaazh.core.model.AudioFormat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -215,8 +216,9 @@ class MusicLibraryScanner @Inject constructor(
             artist = "Unknown Artist",
             album = doc.parentFile?.name ?: "Folder",
             albumArtist = "",
-            albumId = (doc.parentFile?.name ?: "Folder").hashCode().toLong(),
-            artistId = "Unknown Artist".hashCode().toLong(),
+            // Defer synthetic ID computation to enrichCandidate after tag probing so probed album/artist are grouped accurately.
+            albumId = 0L,
+            artistId = 0L,
             genre = "",
             year = 0,
             trackNumber = 0,
@@ -291,8 +293,16 @@ class MusicLibraryScanner @Inject constructor(
             candidate.artworkUri
         }
 
-        val stableAlbumId = if (candidate.albumId != 0L) candidate.albumId else album.lowercase().hashCode().toLong()
-        val stableArtistId = if (candidate.artistId != 0L) candidate.artistId else artist.lowercase().hashCode().toLong()
+        val stableAlbumId = if (candidate.albumId > 0L) {
+            candidate.albumId
+        } else {
+            stableSyntheticAlbumId(album = album, albumArtist = albumArtist)
+        }
+        val stableArtistId = if (candidate.artistId > 0L) {
+            candidate.artistId
+        } else {
+            stableSyntheticArtistId(artist = artist)
+        }
 
         return SongEntity(
             id = existing?.id ?: 0L,
@@ -381,5 +391,24 @@ class MusicLibraryScanner @Inject constructor(
         return excluded.any { ex ->
             ex.isNotBlank() && pathOrUri.startsWith(ex, ignoreCase = true)
         }
+    }
+
+    companion object {
+        internal fun stableSyntheticId(key: String): Long {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(key.trim().lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8))
+            var hash = 0L
+            for (i in 0 until 8) {
+                hash = (hash shl 8) or (digest[i].toLong() and 0xFFL)
+            }
+            val positive = (hash and 0x7FFF_FFFF_FFFF_FFFFL).let { if (it == 0L) 1L else it }
+            return -positive
+        }
+
+        internal fun stableSyntheticAlbumId(album: String, albumArtist: String): Long =
+            stableSyntheticId("album:${album.trim()}|${albumArtist.trim()}")
+
+        internal fun stableSyntheticArtistId(artist: String): Long =
+            stableSyntheticId("artist:${artist.trim()}")
     }
 }

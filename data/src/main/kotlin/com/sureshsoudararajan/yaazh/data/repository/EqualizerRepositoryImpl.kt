@@ -61,25 +61,44 @@ class EqualizerRepositoryImpl @Inject constructor(
         withContext(dispatchers.io) {
             val trimmed = name.trim()
             if (trimmed.isBlank()) return@withContext AppResult.Error("Preset name cannot be empty")
+            val jsonBands = Json.encodeToString(bandLevelsMb)
             val entity = EqualizerPresetEntity(
                 name = trimmed,
-                bandLevelsJson = Json.encodeToString(bandLevelsMb),
+                bandLevelsJson = jsonBands,
                 isBuiltIn = false,
             )
-            val id = presetDao.upsert(entity)
-            AppResult.Success(entity.copy(id = id).toDomain())
+            val id = presetDao.saveCustomPresetSafely(entity)
+            if (id <= 0L) {
+                return@withContext AppResult.Error("Cannot overwrite built-in preset \"$trimmed\"")
+            }
+            val stored = presetDao.getById(id) ?: entity.copy(id = id)
+            AppResult.Success(stored.toDomain())
         }
 
     override suspend fun renamePreset(presetId: Long, newName: String): AppResult<Unit> =
         withContext(dispatchers.io) {
             val trimmed = newName.trim()
             if (trimmed.isBlank()) return@withContext AppResult.Error("Preset name cannot be empty")
+            val target = presetDao.getById(presetId)
+                ?: return@withContext AppResult.Error("Preset not found")
+            if (target.isBuiltIn) {
+                return@withContext AppResult.Error("Built-in presets cannot be renamed")
+            }
+            val existing = presetDao.getByNameIgnoreCase(trimmed)
+            if (existing != null && existing.id != presetId) {
+                return@withContext AppResult.Error("A preset named \"${existing.name}\" already exists")
+            }
             presetDao.renameCustomPreset(presetId, trimmed)
             AppResult.Success(Unit)
         }
 
     override suspend fun deletePreset(presetId: Long): AppResult<Unit> =
         withContext(dispatchers.io) {
+            val target = presetDao.getById(presetId)
+                ?: return@withContext AppResult.Error("Preset not found")
+            if (target.isBuiltIn) {
+                return@withContext AppResult.Error("Built-in presets cannot be deleted")
+            }
             presetDao.deleteCustomPreset(presetId)
             AppResult.Success(Unit)
         }

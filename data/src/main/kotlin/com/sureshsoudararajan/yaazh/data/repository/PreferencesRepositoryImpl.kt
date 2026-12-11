@@ -6,7 +6,6 @@ import com.sureshsoudararajan.yaazh.core.model.PlaybackPreferences
 import com.sureshsoudararajan.yaazh.core.model.SortOrder
 import com.sureshsoudararajan.yaazh.domain.repository.PreferencesRepository
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -33,13 +32,11 @@ class PreferencesRepositoryImpl @Inject constructor(
     }
 
     override suspend fun addSafTreeUri(uri: String) {
-        val current = dataSource.safTreeUris.first()
-        dataSource.setSafTreeUris(current + uri)
+        dataSource.updateSafTreeUris { it + uri }
     }
 
     override suspend fun removeSafTreeUri(uri: String) {
-        val current = dataSource.safTreeUris.first()
-        dataSource.setSafTreeUris(current - uri)
+        dataSource.updateSafTreeUris { it - uri }
     }
 
     override suspend fun setSongSortOrder(sortOrder: SortOrder) {
