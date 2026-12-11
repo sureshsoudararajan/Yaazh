@@ -54,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorActive
+import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorSupported
 import com.sureshsoudararajan.yaazh.core.model.ArtworkPlayerStyle
 import com.sureshsoudararajan.yaazh.core.model.ArtworkShape
 import com.sureshsoudararajan.yaazh.core.model.HomeSection
@@ -140,13 +142,15 @@ fun AppearanceRoute(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
+                        val supportsDynamicColor = isDynamicColorSupported()
+                        val dynamicColorActive = isDynamicColorActive(appearance)
                         ThemePreset.entries.chunked(2).forEach { row ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 row.forEach { preset ->
-                                    val selected = appearance.themePreset == preset
+                                    val selected = appearance.themePreset == preset && !dynamicColorActive
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (selected) {
@@ -195,14 +199,28 @@ fun AppearanceRoute(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = "Dynamic Color (Material You)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dynamic Color (Material You)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (supportsDynamicColor) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                if (!supportsDynamicColor) {
+                                    Text(
+                                        text = "Requires Android 12 or higher",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Switch(
-                                checked = appearance.dynamicColorEnabled,
+                                checked = dynamicColorActive,
                                 onCheckedChange = viewModel::setDynamicColor,
+                                enabled = supportsDynamicColor,
                             )
                         }
                     }

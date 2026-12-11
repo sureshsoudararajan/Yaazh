@@ -63,6 +63,7 @@ import com.sureshsoudararajan.yaazh.core.model.HeadsetBehavior
 import com.sureshsoudararajan.yaazh.core.ui.ProjectMetadata
 import com.sureshsoudararajan.yaazh.core.ui.components.SupportDeveloperCard
 import com.sureshsoudararajan.yaazh.core.ui.components.YaazhDivider
+import com.sureshsoudararajan.yaazh.core.ui.theme.isDynamicColorActive
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -127,8 +128,13 @@ fun SettingsRoute(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium)
+                            val activeThemeLabel = if (isDynamicColorActive(state.appearance)) {
+                                "Dynamic Color"
+                            } else {
+                                state.appearance.themePreset.displayName
+                            }
                             Text(
-                                text = "${state.appearance.themeMode.displayName} • ${state.appearance.themePreset.displayName}",
+                                text = "${state.appearance.themeMode.displayName} • $activeThemeLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

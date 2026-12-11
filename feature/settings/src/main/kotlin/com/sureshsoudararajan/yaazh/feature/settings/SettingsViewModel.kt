@@ -2,6 +2,7 @@ package com.sureshsoudararajan.yaazh.feature.settings
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sureshsoudararajan.yaazh.core.common.DispatcherProvider
@@ -128,20 +129,23 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    internal var supportsDynamicColor: () -> Boolean = {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    }
+
     fun setThemePreset(preset: ThemePreset) {
         viewModelScope.launch {
             preferencesRepository.updateAppearance {
-                it.copy(
-                    themePreset = preset,
-                    customAccentArgb = null,
-                )
+                applyThemePresetSelection(it, preset)
             }
         }
     }
 
     fun setDynamicColor(enabled: Boolean) {
         viewModelScope.launch {
-            preferencesRepository.updateAppearance { it.copy(dynamicColorEnabled = enabled) }
+            preferencesRepository.updateAppearance {
+                applyDynamicColorChange(it, enabled, supportsDynamicColor())
+            }
         }
     }
 
@@ -368,5 +372,33 @@ class SettingsViewModel @Inject constructor(
         if (dir == null || !dir.exists()) return 0L
         if (dir.isFile) return dir.length()
         return dir.listFiles()?.sumOf { calculateDirSize(it) } ?: 0L
+    }
+}
+
+internal fun applyThemePresetSelection(
+    current: AppearancePreferences,
+    preset: ThemePreset,
+): AppearancePreferences = current.copy(
+    themePreset = preset,
+    customAccentArgb = null,
+    dynamicColorEnabled = false,
+)
+
+internal fun applyDynamicColorChange(
+    current: AppearancePreferences,
+    enabled: Boolean,
+    supportsDynamicColor: Boolean,
+): AppearancePreferences {
+    if (!supportsDynamicColor) {
+        return current.copy(dynamicColorEnabled = false)
+    }
+    return if (enabled) {
+        current.copy(
+            dynamicColorEnabled = true,
+            themePreset = ThemePreset.MATERIAL_YOU,
+            customAccentArgb = null,
+        )
+    } else {
+        current.copy(dynamicColorEnabled = false)
     }
 }
