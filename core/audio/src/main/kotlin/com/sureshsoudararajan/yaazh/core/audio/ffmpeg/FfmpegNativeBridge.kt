@@ -11,6 +11,7 @@ import java.io.Closeable
 import java.nio.ByteBuffer
 
 private const val AVSEEK_SIZE = 0x10000
+private const val AVSEEK_FORCE = 0x20000
 private const val SEEK_SET = 0
 private const val SEEK_CUR = 1
 private const val SEEK_END = 2
@@ -100,14 +101,8 @@ class FfmpegStreamBridge(
         if ((whence and AVSEEK_SIZE) != 0) {
             return totalLength
         }
-        val target = when (whence) {
-            SEEK_SET -> offset
-            SEEK_CUR -> position + offset
-            SEEK_END -> if (totalLength > 0) totalLength + offset else return -1L
-            else -> return -1L
-        }
+        val target = resolveFfmpegSeekTarget(offset, whence, position, totalLength)
         if (target < 0L) return -1L
-        if (totalLength > 0L && target > totalLength) return -1L
         if (target == position) return position
 
         return runCatching {
@@ -129,6 +124,24 @@ class FfmpegStreamBridge(
             opened = false
         }
     }
+}
+
+internal fun resolveFfmpegSeekTarget(
+    offset: Long,
+    whence: Int,
+    position: Long,
+    totalLength: Long,
+): Long {
+    val baseWhence = whence and AVSEEK_FORCE.inv()
+    val target = when (baseWhence) {
+        SEEK_SET -> offset
+        SEEK_CUR -> position + offset
+        SEEK_END -> if (totalLength > 0) totalLength + offset else return -1L
+        else -> return -1L
+    }
+    if (target < 0L) return -1L
+    if (totalLength > 0L && target > totalLength) return -1L
+    return target
 }
 
 object FfmpegNativeBridge {
